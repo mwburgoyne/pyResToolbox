@@ -200,6 +200,9 @@ pub const WG_CHIS_LL: f64 = 5.0; // Laminar-laminar
 
 /// Floor on the kinetic-energy denominator 1 - Ek (Python _EK_DENOM_MIN).
 pub const EK_DENOM_MIN: f64 = 0.1;
+/// Critical (sonic) flow threshold on Ek (Python _EK_CRITICAL): an accepted march
+/// step starting or ending at Ek >= this raises for injection and flags a producer.
+pub const EK_CRITICAL: f64 = 1.0;
 /// Adaptive march (march_section, Bogacki-Shampine 3(2)); mirrors Python _STEP_* / _BS_*.
 pub const STEP_RTOL: f64 = 1e-5;
 pub const STEP_ATOL: f64 = 1e-3;

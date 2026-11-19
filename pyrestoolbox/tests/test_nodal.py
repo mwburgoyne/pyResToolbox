@@ -1117,12 +1117,15 @@ def test_fbhp_adaptive_step_near_wellhead():
     """A 25 MMscf/d gas well in 1.995 in tubing at THP 50 psia: the gradient changes
     fastest just below the wellhead, so the first steps are short (never below the
     0.1 ft floor) and the BHP lands within 0.1% of a march converged at 1e-6 relative
-    tolerance (5029.08 psia). The former fixed 100-step march gave 4735.7 psia."""
+    tolerance (5029.08 psia). The former fixed 100-step march gave 4735.7 psia.
+    THP 50 psia is below the critical exit pressure at this rate (Ek > 1 in the top
+    feet), so fbhp warns; the value is unchanged by the warning."""
     import numpy as np
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=1.995, length=10000, tht=100, bht=200)
-    r = nodal.fbhp(thp=50, completion=c, vlpmethod='HB', well_type='gas',
-                   qg_mscfd=25000, qw_bwpd=20, cgr=10, return_profile=True)
+    with pytest.warns(RuntimeWarning, match='critical'):
+        r = nodal.fbhp(thp=50, completion=c, vlpmethod='HB', well_type='gas',
+                       qg_mscfd=25000, qw_bwpd=20, cgr=10, return_profile=True)
     h = np.diff(np.r_[0.0, r['step_md']])
     assert h.min() >= 0.1 - 1e-9 and h.max() <= 500.0 + 1e-9
     assert h[0] < 10.0 and abs(h.sum() - 10000) < 1e-6
@@ -1224,3 +1227,55 @@ def test_vlp_trace_liquid_continuous_with_dry_gas(method, injection):
         values = [bhp(q) for q in rates]
         for lo, hi in zip(values, values[1:]):
             assert hi >= lo - 0.05
+
+
+# Critical (sonic) flow: Ek >= 1 on an accepted march step. Inputs from the netsolve
+# BB downhill report (19 November 2026): THP 450 psia, 6000 ft at 5 deg below
+# horizontal, 4.892 in tubing.
+def _bb_down_injector(qt):
+    seg = WellSegment(md=6000, id=4.892, deviation=85, roughness=0.0006)
+    comp = Completion(segments=[seg], tht=100, bht=150)
+    return fbhp(thp=450, completion=comp, vlpmethod='BB', well_type='oil', qt_stbpd=qt,
+                gor=2000, wc=0.1, api=38, gsg=0.74, sgsp=0.72, pb=2800, rsb=900,
+                wsg=1.07, injection=True)
+
+
+def test_injector_critical_flow_raises():
+    """The march used to run through Ek > 1 on the 0.1 floor and return BHPs from the
+    choke pressure down to 1 psia (38.35 psia at 6048.5 STB/d). It now raises; rates
+    below the choke are unchanged."""
+    assert abs(_bb_down_injector(6000) - 98.570229) < 1e-5
+    for qt in (6048.5, 9000):
+        with pytest.raises(RuntimeError, match='critical'):
+            _bb_down_injector(qt)
+
+
+def test_fthp_injector_with_choked_low_bracket():
+    """At THP 14.7 the injector chokes; fthp treats that end as zero BHP and solves
+    (it used to fail to bracket)."""
+    seg = WellSegment(md=6000, id=4.892, deviation=85, roughness=0.0006)
+    comp = Completion(segments=[seg], tht=100, bht=150)
+    kw = dict(vlpmethod='BB', well_type='oil', qt_stbpd=6000, gor=2000, wc=0.1, api=38,
+              gsg=0.74, sgsp=0.72, pb=2800, rsb=900, injection=True)
+    thp = fthp(200, comp, **kw)
+    assert abs(fbhp(thp=thp, completion=comp, **kw) - 200) < 0.01
+
+
+def test_producer_critical_flow_warns_once():
+    """A gas producer below the critical exit THP warns and still returns the BHP;
+    above it, no warning. outflow_curve reports one summary warning."""
+    import warnings
+    comp = Completion(tid=1.995, length=10000, tht=100, bht=250)
+    kw = dict(vlpmethod='HB', well_type='gas', cgr=10, qw_bwpd=10)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        b50 = fbhp(thp=50, completion=comp, qg_mscfd=10000, **kw)
+        b150 = fbhp(thp=150, completion=comp, qg_mscfd=10000, **kw)
+    crit = [x for x in w if 'critical' in str(x.message)]
+    assert len(crit) == 1
+    assert abs(b50 - 1915.2582) < 1e-3 and abs(b150 - 1918.3287) < 1e-3
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)
+    crit = [str(x.message) for x in w if 'critical' in str(x.message)]
+    assert len(crit) == 1 and crit[0].startswith('2 of 4 ')

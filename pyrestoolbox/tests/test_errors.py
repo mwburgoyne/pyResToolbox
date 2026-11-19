@@ -446,12 +446,12 @@ class TestNodalErrors:
             nodal.fbhp(thp=300, completion=comp, qg_mscfd=-1000)
 
     def test_fbhp_diverged_injection_raises(self):
-        # Infeasible high-rate injection: the march pressure falls below
-        # atmospheric and must raise rather than return a large negative BHP.
-        # Exercises both the Python and Rust march guards (identical message).
+        # Infeasible high-rate injection must raise rather than return a BHP.
+        # Since 3.10.3 this case stops at critical flow (Ek >= 1) before the
+        # 1 psia divergence guard. Both the Python and Rust marches raise the same message.
         from pyrestoolbox import nodal
         comp = nodal.Completion(tid=2.441, length=8000, tht=100, bht=180)
-        with pytest.raises(RuntimeError, match="diverged"):
+        with pytest.raises(RuntimeError, match="critical|diverged"):
             nodal.fbhp(thp=20, completion=comp, qg_mscfd=50000, injection=True)
 
 

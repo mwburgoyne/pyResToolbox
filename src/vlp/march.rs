@@ -18,6 +18,14 @@ use super::static_column::{gas_state, static_gas_column_pressure, static_oil_col
 pub const DIVERGED_MSG: &str = "VLP march diverged: pressure fell below atmospheric - the \
 specified rates are not physically sustainable for this geometry";
 
+/// Critical-flow injection message - must match Python _CRITICAL_INJ_MSG exactly.
+pub const CRITICAL_INJ_MSG: &str = "VLP march reached critical (sonic) flow, Ek >= 1: the \
+injection rate exceeds what the tubing can pass at this THP; raise THP or reduce the rate";
+
+/// March result: outlet pressure (psia) and whether a producer march reached
+/// critical flow (Python returns the same pair).
+pub type MarchOut = (f64, bool);
+
 /// Per-step PVT and flow state passed to the gradient callbacks.
 /// Mirrors the state dict built by the Python segment marches; only the
 /// fields consumed by the four gradient functions are carried.
@@ -63,7 +71,7 @@ pub struct GradParts {
 }
 
 /// Composed step gradient (Python _gradient_parts): total, gravity, friction
-/// and acceleration in psi/ft, plus holdup and regime.
+/// and acceleration in psi/ft, plus holdup, regime and the Ek used.
 #[derive(Clone, Copy)]
 struct Composed {
     total: f64,
@@ -72,6 +80,7 @@ struct Composed {
     accel: f64,
     holdup: f64,
     regime: i32,
+    ek: f64,
 }
 
 /// Per-step record (Python _record_step): md from the section top (ft),
@@ -87,7 +96,7 @@ fn gradient_parts(gradient: GradientFn, s: &SegmentState) -> Composed {
     let fric = gp.fric * s.fric_mult;
     let total = (grav + fric) / (1.0 - gp.ek).max(EK_DENOM_MIN);
     let accel = if gp.ek != 0.0 { total - grav - fric } else { 0.0 };
-    Composed { total, grav, fric, accel, holdup: gp.holdup, regime: gp.regime }
+    Composed { total, grav, fric, accel, holdup: gp.holdup, regime: gp.regime, ek: gp.ek }
 }
 
 fn record_step(recorder: &mut Option<&mut Vec<StepRec>>, md: f64, p: f64, c: &Composed, seg_len: f64) {
@@ -131,6 +140,7 @@ fn low_liquid_gradient(gradient: GradientFn, s: &SegmentState) -> Composed {
         accel: g0.accel + w * (g.accel - g0.accel),
         holdup: g0.holdup + w * (g.holdup - g0.holdup),
         regime: g.regime,
+        ek: g0.ek.max(g.ek),
     }
 }
 
@@ -418,10 +428,11 @@ type GradAt<'a> = dyn FnMut(f64, f64) -> Result<Composed, String> + 'a;
 /// Integrate dp/dz from the section top over `length` ft with the Bogacki-Shampine
 /// 3(2) pair and error-controlled steps (Python _march_section, same constants).
 /// Recorded parts use the stage weights, so they sum to each step's pressure change.
+/// Returns (p_end, critical) as Python; critical flow on an injector is an Err.
 fn march_section(
     thp: f64, length: f64, tht: f64, bht: f64, grad: &mut GradAt,
-    recorder: &mut Option<&mut Vec<StepRec>>,
-) -> Result<f64, String> {
+    recorder: &mut Option<&mut Vec<StepRec>>, injection: bool,
+) -> Result<MarchOut, String> {
     let mut g = |z: f64, p: f64| grad(p.max(14.7), tht + (bht - tht) * z / length);
     let tol = |p0: f64, p1: f64| STEP_ATOL + STEP_RTOL * p0.abs().max(p1.abs());
 
@@ -437,6 +448,7 @@ fn march_section(
     let h_est = if dm > 1e-15 { (0.01 / dm).powf(1.0 / 3.0) } else { 100.0 * h0 };
     let mut h = (100.0 * h0).min(h_est).clamp(STEP_MIN_FT, STEP_MAX_FT);
     let mut rejected = false;
+    let mut critical = false;
     while z < length {
         h = h.min(length - z);
         let k2 = g(z + BS_C[0] * h, p + BS_C[0] * h * k1.total)?;
@@ -447,7 +459,7 @@ fn march_section(
         };
         let step = Composed {
             total: w(|k| k.total), grav: w(|k| k.grav), fric: w(|k| k.fric),
-            accel: w(|k| k.accel), holdup: w(|k| k.holdup), regime: k2.regime,
+            accel: w(|k| k.accel), holdup: w(|k| k.holdup), regime: k2.regime, ek: k2.ek,
         };
         let p_new = p + h * step.total;
         let k4 = g(z + h, p_new)?;
@@ -467,6 +479,12 @@ fn march_section(
         }
         z = if z + h >= length * (1.0 - 1e-12) { length } else { z + h };
         record_step(recorder, z, p_new, &step, h);
+        if k1.ek.max(k4.ek) >= EK_CRITICAL {
+            if injection {
+                return Err(CRITICAL_INJ_MSG.to_string());
+            }
+            critical = true;
+        }
         if p_new.is_nan() || p_new < 1.0 {
             return Err(DIVERGED_MSG.to_string());
         }
@@ -483,7 +501,7 @@ fn march_section(
         h = (h * fac).clamp(STEP_MIN_FT, STEP_MAX_FT);
         rejected = false;
     }
-    Ok(p)
+    Ok((p, critical))
 }
 
 // ============================================================================
@@ -498,7 +516,7 @@ fn segment_march_gas(
     injection: bool, pr: f64, theta: f64, gradient: GradientFn,
     zspec: Option<&GasSpec>, grav_mult: f64, fric_mult: f64,
     mut recorder: Option<&mut Vec<StepRec>>,
-) -> Result<f64, String> {
+) -> Result<MarchOut, String> {
     // Z and viscosity: GasPVT methods when zspec is given, else Hall-Yarborough
     // on Sutton pseudo-criticals of gsg with LGE (Python _march_gas_z_mu)
     let (tc, pc) = sutton_tc_pc(gsg);
@@ -509,7 +527,7 @@ fn segment_march_gas(
     if total_mass < 1e-6 || qg_mmscfd < 0.001 {
         let p_static = static_gas_column_pressure(thp, length, tht, bht, gsg, theta, zspec)?;
         record_static(&mut recorder, length, thp, p_static);
-        return Ok(p_static);
+        return Ok((p_static, false));
     }
 
     let diam_ft = tid / 12.0;
@@ -582,7 +600,7 @@ fn segment_march_gas(
         Ok(low_liquid_gradient(gradient, &s))
     };
 
-    march_section(thp, length, tht, bht, &mut grad, &mut recorder)
+    march_section(thp, length, tht, bht, &mut grad, &mut recorder, injection)
 }
 
 // ============================================================================
@@ -597,7 +615,7 @@ fn segment_march_oil(
     rsb_scale: f64, injection: bool, theta: f64, gradient: GradientFn,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
     mut recorder: Option<&mut Vec<StepRec>>,
-) -> Result<f64, String> {
+) -> Result<MarchOut, String> {
     let (tc, pc) = sutton_tc_pc(gsg);
     let wc_adj = wc.max(1e-9);
     if qt_stbpd < 1e-7 {
@@ -605,7 +623,7 @@ fn segment_march_oil(
             thp, length, tht, bht, wc_adj, wsg, api, sgsp, pb, rsb, rsb_scale, theta,
         );
         record_static(&mut recorder, length, thp, p_static);
-        return Ok(p_static);
+        return Ok((p_static, false));
     }
 
     let qo = qt_stbpd * (1.0 - wc);
@@ -684,7 +702,7 @@ fn segment_march_oil(
         Ok(gradient_parts(gradient, &s))
     };
 
-    march_section(thp, length, tht, bht, &mut grad, &mut recorder)
+    march_section(thp, length, tht, bht, &mut grad, &mut recorder, injection)
 }
 
 // ============================================================================
@@ -700,7 +718,7 @@ macro_rules! gas_entry {
             qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
             injection: bool, pr: f64, theta: f64,
             zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64,
-        ) -> Result<f64, String> {
+        ) -> Result<MarchOut, String> {
             segment_march_gas(
                 thp, api, gsg, tid, rough, length, tht, bht, wsg,
                 qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, $gradient,
@@ -719,7 +737,7 @@ macro_rules! oil_entry {
             qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
             rsb_scale: f64, injection: bool, theta: f64,
             vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-        ) -> Result<f64, String> {
+        ) -> Result<MarchOut, String> {
             segment_march_oil(
                 thp, api, gsg, tid, rough, length, tht, bht, wsg,
                 qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
@@ -757,14 +775,14 @@ pub fn vlp_profile_gas(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> Result<(f64, Vec<StepRec>), String> {
+) -> Result<(f64, Vec<StepRec>, bool), String> {
     let mut rec = Vec::new();
-    let p = segment_march_gas(
+    let (p, critical) = segment_march_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, gradient_for(method)?,
         zspec.as_ref(), grav_mult, fric_mult, Some(&mut rec),
     )?;
-    Ok((p, rec))
+    Ok((p, rec, critical))
 }
 
 /// Oil march returning per-step records (Python _vlp_profile_oil).
@@ -775,12 +793,12 @@ pub fn vlp_profile_oil(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> Result<(f64, Vec<StepRec>), String> {
+) -> Result<(f64, Vec<StepRec>, bool), String> {
     let mut rec = Vec::new();
-    let p = segment_march_oil(
+    let (p, critical) = segment_march_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
         gradient_for(method)?, vis_frac, rsb_frac, grav_mult, fric_mult, Some(&mut rec),
     )?;
-    Ok((p, rec))
+    Ok((p, rec, critical))
 }

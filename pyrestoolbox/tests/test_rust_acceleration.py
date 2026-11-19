@@ -545,6 +545,27 @@ class TestNodalVLPEquivalence:
     def test_bb_oil(self):
         self._compare_fbhp_oil('BB')
 
+    def test_critical_flow_parity(self):
+        """Ek >= 1 on an accepted step: an injector raises the same error on both
+        paths, a producer returns the same BHP and both warn."""
+        from pyrestoolbox.nodal import nodal
+        seg = nodal.WellSegment(md=6000, id=4.892, deviation=85, roughness=0.0006)
+        comp = nodal.Completion(segments=[seg], tht=100, bht=150)
+        kw = dict(vlpmethod='BB', well_type='oil', qt_stbpd=6048.5, gor=2000, wc=0.1,
+                  api=38, gsg=0.74, sgsp=0.72, pb=2800, rsb=900, injection=True)
+        with pytest.raises(RuntimeError, match='critical') as e_rust:
+            nodal.fbhp(450, comp, **kw)
+        with force_python(), pytest.raises(RuntimeError, match='critical') as e_py:
+            nodal.fbhp(450, comp, **kw)
+        assert str(e_rust.value) == str(e_py.value)
+        gcomp = nodal.Completion(tid=1.995, length=10000, tht=100, bht=250)
+        gkw = dict(vlpmethod='HB', well_type='gas', qg_mscfd=10000, cgr=10, qw_bwpd=10)
+        with pytest.warns(RuntimeWarning, match='critical'):
+            b_rust = nodal.fbhp(50, gcomp, **gkw)
+        with force_python(), pytest.warns(RuntimeWarning, match='critical'):
+            b_py = nodal.fbhp(50, gcomp, **gkw)
+        np.testing.assert_allclose(b_rust, b_py, rtol=1e-9)
+
     @pytest.mark.parametrize('vlpmethod', ['HB', 'WG', 'GRAY', 'BB'])
     def test_profile_and_multipliers_match(self, vlpmethod):
         """Per-step profile parts and the gravity/friction multipliers agree."""

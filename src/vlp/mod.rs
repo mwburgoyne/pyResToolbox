@@ -8,8 +8,10 @@
 //! Exposes 8 pyfunction exports for the 4 VLP methods x 2 fluid types, plus
 //! two per-step profile marches (gas, oil).
 //! All entry points route through the shared segment march in march.rs.
-//! A diverged march (pressure below 1 psia) maps to a Python RuntimeError
-//! with the same message as the pure-Python implementation in nodal.py.
+//! A diverged march (pressure below 1 psia) or an injector reaching critical
+//! flow maps to a Python RuntimeError with the same message as nodal.py. Each
+//! export returns (bhp, critical) - (bhp, records, critical) for the profiles -
+//! where critical flags a producer march that reached Ek >= 1 (fbhp warns).
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -40,7 +42,7 @@ pub fn hb_fbhp_gas_rust(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<static_column::GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::hb_fbhp_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, zspec, grav_mult, fric_mult,
@@ -57,7 +59,7 @@ pub fn hb_fbhp_oil_rust(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::hb_fbhp_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
@@ -75,7 +77,7 @@ pub fn wg_fbhp_gas_rust(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<static_column::GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::wg_fbhp_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, zspec, grav_mult, fric_mult,
@@ -92,7 +94,7 @@ pub fn wg_fbhp_oil_rust(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::wg_fbhp_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
@@ -110,7 +112,7 @@ pub fn gray_fbhp_gas_rust(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<static_column::GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::gray_fbhp_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, zspec, grav_mult, fric_mult,
@@ -127,7 +129,7 @@ pub fn gray_fbhp_oil_rust(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::gray_fbhp_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
@@ -145,7 +147,7 @@ pub fn bb_fbhp_gas_rust(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<static_column::GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::bb_fbhp_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, zspec, grav_mult, fric_mult,
@@ -162,7 +164,7 @@ pub fn bb_fbhp_oil_rust(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> PyResult<f64> {
+) -> PyResult<(f64, bool)> {
     march::bb_fbhp_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
@@ -181,7 +183,7 @@ pub fn vlp_profile_gas_rust(
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
     zspec: Option<static_column::GasSpec>, grav_mult: f64, fric_mult: f64,
-) -> PyResult<(f64, Vec<march::StepRec>)> {
+) -> PyResult<(f64, Vec<march::StepRec>, bool)> {
     march::vlp_profile_gas(
         method, thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, zspec, grav_mult, fric_mult,
@@ -198,7 +200,7 @@ pub fn vlp_profile_oil_rust(
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
     vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
-) -> PyResult<(f64, Vec<march::StepRec>)> {
+) -> PyResult<(f64, Vec<march::StepRec>, bool)> {
     march::vlp_profile_oil(
         method, thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,

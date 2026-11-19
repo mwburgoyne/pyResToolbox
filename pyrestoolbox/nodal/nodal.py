@@ -42,8 +42,10 @@ __all__ = [
     'fbhp', 'fthp', 'outflow_curve', 'ipr_curve', 'operating_point',
 ]
 
+import contextvars
 import math
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Optional
 
@@ -323,6 +325,20 @@ _BS_B = (2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0)
 _BS_E = (-5.0 / 72.0, 1.0 / 12.0, 1.0 / 9.0, -1.0 / 8.0)
 # Floor on the kinetic-energy denominator 1 - Ek (Gray, Beggs-Brill acceleration)
 _EK_DENOM_MIN = 0.1
+# Ek >= 1 is critical (sonic) flow: the acceleration factor 1/(1 - Ek) of Beggs & Brill
+# (1973) is singular there and past it the floor above only keeps the march finite.
+# An accepted step whose start or end has Ek >= _EK_CRITICAL raises for injection (the
+# outlet lies past the choke point, so no BHP exists at this THP and rate) and flags a
+# producer (THP below the critical exit pressure; fbhp warns, the BHP is approximate).
+_EK_CRITICAL = 1.0
+_DIVERGED_MSG = ("VLP march diverged: pressure fell below atmospheric - the "
+                 "specified rates are not physically sustainable for this geometry")
+_CRITICAL_INJ_MSG = ("VLP march reached critical (sonic) flow, Ek >= 1: the injection "
+                     "rate exceeds what the tubing can pass at this THP; raise THP or "
+                     "reduce the rate")
+_CRITICAL_PROD_MSG = ("VLP march reached critical (sonic) flow, Ek >= 1, usually at the "
+                      "wellhead: THP is below the critical exit pressure for this rate, "
+                      "so the BHP is approximate (the acceleration term is capped there)")
 # Flow-regime codes reported per march step (return_profile): Beggs-Brill patterns
 # 0-3 (_BB_SEGREGATED .. _BB_TRANSITION), Hagedorn-Brown 4 (Orkiszewski bubble
 # flow) or 5 (Hagedorn-Brown holdup); -1 where the method has no regime map.
@@ -1502,7 +1518,7 @@ def _record_step(recorder, md, p, parts, seg_len):
     """Append (md, p, holdup, regime, dp_gravity, dp_friction, dp_acceleration)
     for one march step (md from the section top, ft; pressures psi)."""
     if recorder is not None:
-        _, grav, fric, accel, holdup, regime = parts
+        _, grav, fric, accel, holdup, regime = parts[:6]
         recorder.append((md, p, holdup, regime,
                          grav * seg_len, fric * seg_len, accel * seg_len))
 
@@ -1528,6 +1544,7 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
     grav_mult, fric_mult: multipliers on the elevation and friction gradients
         (flowing march only; the zero-rate static column is unscaled).
     recorder: optional list; one tuple per step is appended (see _record_step).
+    Returns (p_end, critical), critical as _march_section (False for a static column).
     """
     tc, pc = _sutton_tc_pc(gsg)
     osg = 141.5 / (api + 131.5)
@@ -1550,7 +1567,7 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
             )
         p_static = _static_gas_column_pressure(thp, length, tht, bht, gsg, theta=theta, zspec=zspec)
         _record_static(recorder, length, thp, p_static)
-        return p_static
+        return p_static, False
 
     diam_ft = tid / 12.0
     rough_ft = rough / 12.0
@@ -1613,10 +1630,10 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
         }
         return _low_liquid_gradient(gradient_fn, s)
 
-    return _march_section(thp, length, tht, bht, grad, recorder)
+    return _march_section(thp, length, tht, bht, grad, recorder, injection)
 
 
-def _march_section(thp, length, tht, bht, grad, recorder):
+def _march_section(thp, length, tht, bht, grad, recorder, injection=False):
     """Integrate dp/dz from the section top pressure thp over length ft with the
     Bogacki-Shampine 3(2) embedded pair and error-controlled step size.
 
@@ -1624,6 +1641,8 @@ def _march_section(thp, length, tht, bht, grad, recorder):
     and a temperature linear in depth from tht to bht. Each accepted step records
     its pressure change split into the parts with the same stage weights, so the
     recorded gravity + friction + acceleration sum to the step's pressure change.
+    Returns (p_end, critical): critical is True when an accepted step starts or ends
+    at Ek >= _EK_CRITICAL (sonic flow). For injection that raises RuntimeError instead.
     """
     def g(z, p):
         return grad(max(p, 14.7), tht + (bht - tht) * z / length)
@@ -1635,6 +1654,7 @@ def _march_section(thp, length, tht, bht, grad, recorder):
     k1 = g(z, p)
     h = _initial_step(lambda h0: g(h0, p + h0 * k1[0])[0], p, k1[0], tol(p, p), length)
     rejected = False
+    critical = False
     while z < length:
         h = min(h, length - z)
         k2 = g(z + _BS_C[0] * h, p + _BS_C[0] * h * k1[0])
@@ -1652,15 +1672,17 @@ def _march_section(thp, length, tht, bht, grad, recorder):
         z = length if z + h >= length * (1.0 - 1e-12) else z + h
         _record_step(recorder, z, p_new, (step[0], step[1], step[2], step[3], step[4],
                                           k2[5]), h)
+        if max(k1[6], k4[6]) >= _EK_CRITICAL:
+            if injection:
+                raise RuntimeError(_CRITICAL_INJ_MSG)
+            critical = True
         if not p_new >= 1.0:
-            raise RuntimeError(
-                "VLP march diverged: pressure fell below atmospheric - the "
-                "specified rates are not physically sustainable for this geometry")
+            raise RuntimeError(_DIVERGED_MSG)
         p, k1 = p_new, k4
         fac = 1.0 if not math.isfinite(ratio) else _step_factor(ratio)
         h = min(max(h * (min(fac, 1.0) if rejected else fac), _STEP_MIN_FT), _STEP_MAX_FT)
         rejected = False
-    return p
+    return p, critical
 
 
 def _initial_step(g_euler, p, g0, sc, length):
@@ -1693,14 +1715,14 @@ def _gradient_parts(gradient_fn, s):
     kinetic-energy group Ek (0 for methods without an acceleration term), the
     liquid holdup and a regime code. The gravity and friction multipliers in s
     scale their parts before the acceleration factor 1/(1 - Ek).
-    Returns (total, gravity, friction, acceleration, holdup, regime).
+    Returns (total, gravity, friction, acceleration, holdup, regime, Ek).
     """
     grav, fric, ek, holdup, regime = gradient_fn(s)
     grav *= s['grav_mult']
     fric *= s['fric_mult']
     total = (grav + fric) / max(1.0 - ek, _EK_DENOM_MIN)
     accel = total - grav - fric if ek else 0.0
-    return total, grav, fric, accel, holdup, regime
+    return total, grav, fric, accel, holdup, regime, ek
 
 
 def _low_liquid_gradient(gradient_fn, s):
@@ -1709,7 +1731,8 @@ def _low_liquid_gradient(gradient_fn, s):
     For 0 < lambda_l < _LOW_LIQ_LAMBDA each part is g0 + (lambda_l/_LOW_LIQ_LAMBDA)(g - g0),
     where g is the method's two-phase value and g0 the same method with the
     liquid removed (its existing lambda_l = 0 path); the regime is the two-phase
-    one. At lambda_l = 0 and at or above _LOW_LIQ_LAMBDA this is exactly
+    one and Ek the larger of the two (either composition may reach critical flow).
+    At lambda_l = 0 and at or above _LOW_LIQ_LAMBDA this is exactly
     _gradient_parts(gradient_fn, s).
     """
     parts = _gradient_parts(gradient_fn, s)
@@ -1721,7 +1744,8 @@ def _low_liquid_gradient(gradient_fn, s):
               mflow_total=s['mflow_g'], qo_loc=0.0, ql_loc=0.0, qw_bwpd=0.0)
     parts0 = _gradient_parts(gradient_fn, s0)
     w = lam / _LOW_LIQ_LAMBDA
-    return tuple(a0 + w * (a1 - a0) for a0, a1 in zip(parts0[:5], parts[:5])) + (parts[5],)
+    return (tuple(a0 + w * (a1 - a0) for a0, a1 in zip(parts0[:5], parts[:5]))
+            + (parts[5], max(parts0[6], parts[6])))
 
 
 # ============================================================================
@@ -1738,7 +1762,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
     gradient_fn(s) -> (gravity, friction, Ek, holdup, regime); see _gradient_parts.
         Called at each pressure iteration with a dict containing all
         computed PVT/flow properties for the current segment step.
-    grav_mult, fric_mult, recorder: as _segment_march_gas.
+    grav_mult, fric_mult, recorder, return value: as _segment_march_gas.
     """
     tc, pc = _sutton_tc_pc(gsg)
     wc_adj = max(wc, 1e-9)
@@ -1747,7 +1771,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
             thp, length, tht, bht, wc_adj, wsg, api, sgsp, pb, rsb, rsb_scale,
             theta=theta)
         _record_static(recorder, length, thp, p_static)
-        return p_static
+        return p_static, False
 
     qo = qt_stbpd * (1.0 - wc)
     qw = qt_stbpd * wc
@@ -1826,7 +1850,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
 
         return _gradient_parts(gradient_fn, s)
 
-    return _march_section(thp, length, tht, bht, grad, recorder)
+    return _march_section(thp, length, tht, bht, grad, recorder, injection)
 
 
 # ============================================================================
@@ -2100,14 +2124,15 @@ def _vlp_profile_gas(method, thp, api, gsg, tid, rough, length, tht, bht,
                      wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                      injection=False, pr=0.0, theta=math.pi / 2.0,
                      zspec=None, grav_mult=1.0, fric_mult=1.0):
-    """Gas march with per-step records: returns (p_end, [record, ...]) (_record_step)."""
+    """Gas march with per-step records: returns (p_end, [record, ...], critical)
+    (_record_step; critical as _march_section)."""
     rec = []
-    p_end = _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
+    p_end, critical = _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                                wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                                injection, pr, theta, _GRADIENT_DIC[method],
                                zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
                                recorder=rec)
-    return p_end, rec
+    return p_end, rec, critical
 
 
 @rust_accelerated('vlp_profile_oil_rust')
@@ -2115,14 +2140,48 @@ def _vlp_profile_oil(method, thp, api, gsg, tid, rough, length, tht, bht,
                      wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                      rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
                      vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
-    """Oil march with per-step records: returns (p_end, [record, ...]) (_record_step)."""
+    """Oil march with per-step records: returns (p_end, [record, ...], critical)
+    (_record_step; critical as _march_section)."""
     rec = []
-    p_end = _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
+    p_end, critical = _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                                wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                                rsb_scale, injection, theta, _GRADIENT_DIC[method],
                                vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
                                recorder=rec)
-    return p_end, rec
+    return p_end, rec, critical
+
+
+# Producer critical-flow flags from fbhp go to the innermost open sink instead of a
+# warning, so sweeps (fthp, operating_point, outflow_curve) can decide what to report.
+_critical_sink = contextvars.ContextVar('_critical_sink', default=None)
+
+
+@contextmanager
+def _collect_critical():
+    """Within the block, fbhp appends one entry per critical-flow call to the
+    yielded list rather than warning."""
+    sink = []
+    token = _critical_sink.set(sink)
+    try:
+        yield sink
+    finally:
+        _critical_sink.reset(token)
+
+
+def _report_critical(critical, stacklevel):
+    """If critical, record a producer critical-flow march in the open sink, or warn."""
+    if not critical:
+        return
+    sink = _critical_sink.get()
+    if sink is None:
+        warnings.warn(_CRITICAL_PROD_MSG, RuntimeWarning, stacklevel=stacklevel + 1)
+    else:
+        sink.append(True)
+
+
+def _is_infeasible_march(exc):
+    """True for the march's no-solution errors (critical injection, divergence)."""
+    return str(exc).startswith((_CRITICAL_INJ_MSG, _DIVERGED_MSG))
 
 
 def _validate_multipliers(gravity_mult, friction_mult):
@@ -2211,6 +2270,11 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
             regime name where the method has one, else ''), and ``dp_gravity``,
             ``dp_friction``, ``dp_acceleration`` (pressure change over the step,
             psi | bar; they sum to the step's change). Defaults to False (scalar BHP).
+
+        Critical (sonic) flow, Ek >= 1 on a march step: an injector raises
+        RuntimeError (the rate exceeds what the tubing passes at this THP); a producer
+        warns (RuntimeWarning) that THP is below the critical exit pressure and returns
+        an approximate BHP. A march whose pressure falls below 1 psia raises RuntimeError.
     """
     f = _prepare_flow_inputs(
         well_type, metric, gas_pvt=gas_pvt, oil_pvt=oil_pvt,
@@ -2243,16 +2307,16 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
                       oil_vis=oil_vis, pr=f.pr, zspec=f.zspec)
             if recorder is None:
                 return _GAS_METHOD_DIC[vlpmethod.name](**kw)
-            p_end, rec = _vlp_profile_gas(vlpmethod.name, **kw)
+            p_end, rec, crit = _vlp_profile_gas(vlpmethod.name, **kw)
         else:
             kw = dict(common, qt_stbpd=f.qt_stbpd, gor=f.gor, wc=wc,
                       pb=f.pb, rsb=f.rsb, sgsp=f.sgsp, rsb_scale=f.rsb_frac,
                       vis_frac=f.vis_frac, rsb_frac=f.rsb_frac)
             if recorder is None:
                 return _OIL_METHOD_DIC[vlpmethod.name](**kw)
-            p_end, rec = _vlp_profile_oil(vlpmethod.name, **kw)
+            p_end, rec, crit = _vlp_profile_oil(vlpmethod.name, **kw)
         recorder.extend(rec)
-        return p_end
+        return p_end, crit
 
     # Loop over wellbore segments
     # Temperature interpolated over TVD (not MD) since geothermal
@@ -2265,6 +2329,7 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
     tvd_profile = [0.0]
     p_profile = [f.thp]
     steps = []   # (md, tvd, p, holdup, regime, dp_gravity, dp_friction, dp_acceleration)
+    critical = False   # a producer march reached Ek >= 1 (injection raises instead)
 
     for seg in completion.segments:
         frac_start = tvd_traversed / total_tvd if total_tvd > 0 else 0.0
@@ -2273,8 +2338,9 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
         bht_seg = completion.tht + (completion.bht - completion.tht) * frac_end
 
         rec = [] if return_profile else None
-        p_current = _run_section(p_current, seg.id, seg.roughness, seg.md,
-                                 tht_seg, bht_seg, seg.theta, recorder=rec)
+        p_current, crit = _run_section(p_current, seg.id, seg.roughness, seg.md,
+                                       tht_seg, bht_seg, seg.theta, recorder=rec)
+        critical |= crit
         if return_profile:
             tvd_per_md = seg.tvd / seg.md if seg.md > 0 else 0.0
             steps.extend((md_traversed + r[0], tvd_traversed + r[0] * tvd_per_md) + tuple(r[1:])
@@ -2287,6 +2353,7 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
 
     if not math.isfinite(p_current):
         raise RuntimeError(f"VLP calculation produced non-finite BHP: {p_current}")
+    _report_critical(critical, stacklevel=2)
 
     if return_profile:
         return _profile_result(md_profile, tvd_profile, p_profile, steps, metric)
@@ -2327,6 +2394,10 @@ def fthp(bhp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
         gravity_mult, friction_mult: Multipliers on the elevation and friction gradients,
             passed to fbhp. Default 1.0
         metric: If True, inputs and return are in Eclipse METRIC units. Default False.
+
+        For an injector, a trial THP at which the march chokes or diverges counts as
+        too low. A producer warns only if the solved THP is below the critical exit
+        pressure, not for trial THPs.
     """
     # Same conversion path as fbhp/outflow_curve/operating_point, so every
     # rate/ratio/pressure reaches the internal fbhp call in oilfield units
@@ -2353,26 +2424,41 @@ def fthp(bhp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
     _validate_rates(qg_mmscfd=f.qg_mmscfd, qt_stbpd=f.qt_stbpd, qw_bwpd=f.qw_bwpd)
     vlpmethod = validate_methods(["vlpmethod"], [vlpmethod])
 
+    def _bhp(thp_trial):
+        return fbhp(thp=thp_trial, completion=completion, vlpmethod=vlpmethod,
+                    well_type=well_type, gas_pvt=gas_pvt, oil_pvt=oil_pvt,
+                    qg_mscfd=f.qg_mmscfd * 1000.0, cgr=f.cgr, qw_bwpd=f.qw_bwpd,
+                    oil_vis=oil_vis, api=f.api, pr=f.pr,
+                    qt_stbpd=f.qt_stbpd, gor=f.gor, wc=wc,
+                    wsg=wsg, injection=injection,
+                    gsg=f.gsg, pb=f.pb, rsb=f.rsb, sgsp=f.sgsp,
+                    metric=False,
+                    gravity_mult=gravity_mult, friction_mult=friction_mult)
+
     def _err(_args, thp_trial):
-        calculated_bhp = fbhp(thp=thp_trial, completion=completion, vlpmethod=vlpmethod,
-                              well_type=well_type, gas_pvt=gas_pvt, oil_pvt=oil_pvt,
-                              qg_mscfd=f.qg_mmscfd * 1000.0, cgr=f.cgr, qw_bwpd=f.qw_bwpd,
-                              oil_vis=oil_vis, api=f.api, pr=f.pr,
-                              qt_stbpd=f.qt_stbpd, gor=f.gor, wc=wc,
-                              wsg=wsg, injection=injection,
-                              gsg=f.gsg, pb=f.pb, rsb=f.rsb, sgsp=f.sgsp,
-                              metric=False,
-                              gravity_mult=gravity_mult, friction_mult=friction_mult)
+        try:
+            calculated_bhp = _bhp(thp_trial)
+        except RuntimeError as exc:
+            # An injector choked or diverged at this THP: too low a THP, so treat it
+            # as zero BHP and let the bisection move up
+            if not (injection and _is_infeasible_march(exc)):
+                raise
+            calculated_bhp = 0.0
         return calculated_bhp - bhp_oilfield
 
     try:
-        thp_solved = bisect_solve(None, _err, thp_min_oilfield, thp_max_oilfield, tol_oilfield,
-                                  xtol=tol_oilfield)
+        with _collect_critical():   # trial THPs below critical are not the answer
+            thp_solved = bisect_solve(None, _err, thp_min_oilfield, thp_max_oilfield,
+                                      tol_oilfield, xtol=tol_oilfield)
     except (RuntimeError, ValueError) as exc:
         raise RuntimeError(
             f"fthp could not bracket THP in [{thp_min_oilfield}, {thp_max_oilfield}] psi "
             f"for target BHP {bhp_oilfield} psi: {exc}"
         )
+    if not injection:
+        with _collect_critical() as sink:
+            _bhp(thp_solved)
+        _report_critical(bool(sink), stacklevel=2)
 
     if metric:
         return thp_solved * PSI_TO_BAR
@@ -2439,28 +2525,31 @@ def outflow_curve(thp: float, completion: 'Completion', vlpmethod: str = 'WG',
         n = n_rates if n_rates is not None else n_points
         rates = list(np.linspace(min_rate, max_rate, n))
 
-    bhp_list = []
-    for rate in rates:
+    def _bhp_at(rate):
         if well_type == 'gas':
             # Convert rate to Mscf/d for the internal oilfield fbhp call
             rate_mscfd = rate * SM3_TO_MSCF if metric else rate
-            bhp_val = fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                           well_type='gas', qg_mscfd=rate_mscfd, cgr=f.cgr,
-                           qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api, pr=f.pr,
-                           wsg=wsg, injection=injection, gsg=f.gsg, gas_pvt=gas_pvt,
-                           gravity_mult=gravity_mult, friction_mult=friction_mult)
-        else:
-            # Convert rate to STB/d for internal fbhp call
-            rate_stbpd = rate * SM3_TO_STB if metric else rate
-            bhp_val = fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                           well_type='oil', qt_stbpd=rate_stbpd, gor=f.gor, wc=wc,
-                           wsg=wsg, injection=injection, gsg=f.gsg,
-                           pb=f.pb, rsb=f.rsb, sgsp=f.sgsp, api=f.api, oil_pvt=oil_pvt,
-                           gravity_mult=gravity_mult, friction_mult=friction_mult)
-        # bhp_val is in psia (fbhp called without metric=True)
-        if metric:
-            bhp_val = bhp_val * PSI_TO_BAR
-        bhp_list.append(bhp_val)
+            return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
+                        well_type='gas', qg_mscfd=rate_mscfd, cgr=f.cgr,
+                        qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api, pr=f.pr,
+                        wsg=wsg, injection=injection, gsg=f.gsg, gas_pvt=gas_pvt,
+                        gravity_mult=gravity_mult, friction_mult=friction_mult)
+        # Convert rate to STB/d for internal fbhp call
+        rate_stbpd = rate * SM3_TO_STB if metric else rate
+        return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
+                    well_type='oil', qt_stbpd=rate_stbpd, gor=f.gor, wc=wc,
+                    wsg=wsg, injection=injection, gsg=f.gsg,
+                    pb=f.pb, rsb=f.rsb, sgsp=f.sgsp, api=f.api, oil_pvt=oil_pvt,
+                    gravity_mult=gravity_mult, friction_mult=friction_mult)
+
+    with _collect_critical() as sink:
+        # fbhp returns psia (called without metric=True)
+        bhp_list = [_bhp_at(rate) * (PSI_TO_BAR if metric else 1.0) for rate in rates]
+    if sink:
+        warnings.warn(
+            f"{len(sink)} of {len(rates)} outflow_curve rates reach critical (sonic) flow, "
+            "Ek >= 1: THP is below the critical exit pressure there, so those BHPs are "
+            "approximate (the acceleration term is capped)", RuntimeWarning, stacklevel=2)
 
     rates_out = list(rates)
     return NodalResult({'rate': rates_out, 'rates': rates_out, 'bhp': bhp_list})
@@ -2680,7 +2769,17 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     scan_pwfs = list(np.linspace(14.7, pr, max(n_points, 25)))[:-1]
     scan_rates = _ipr_rates(reservoir, well_type, scan_pwfs, gas_pvt, oil_pvt, wc, bo, uo, f.gsg)
     scan = [(pw, q) for pw, q in zip(scan_pwfs, scan_rates) if q >= min_rate]
-    scan_errs = [_vlp_bhp(q) - pw for pw, q in scan]
+
+    def _scan_err(pw, q):
+        try:
+            return _vlp_bhp(q) - pw
+        except RuntimeError as exc:   # injector choked or diverged: no VLP point
+            if not _is_infeasible_march(exc):
+                raise
+            return float('nan')       # nan never forms a sign-change bracket
+
+    with _collect_critical():   # scan and trial points are not the operating point
+        scan_errs = [_scan_err(pw, q) for pw, q in scan]
 
     brackets = [
         (scan[i][0], scan[i + 1][0])
@@ -2693,7 +2792,8 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
         try:
             # The bracket stop resolves a crossing at a VLP step (a regime switch can
             # jump BHP by ~1 psi, far above the residual tolerance)
-            op_pwf = bisect_solve(None, _err, lo, hi, 1e-4, xtol=1e-5)
+            with _collect_critical():
+                op_pwf = bisect_solve(None, _err, lo, hi, 1e-4, xtol=1e-5)
             op_rate = _ipr_rate(op_pwf)
         except (RuntimeError, ValueError):
             op_rate = 0.0

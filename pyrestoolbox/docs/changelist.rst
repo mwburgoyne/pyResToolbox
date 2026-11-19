@@ -1,3 +1,8 @@
+Changelist in 3.10.3:
+
+- **NODAL: critical (sonic) flow is detected instead of marched through.** The acceleration factor 1/(1 - Ek) is singular at Ek = 1, and its 0.1 floor let the march run past sonic flow. Injectors returned unphysical BHPs in a band just below the rate where the march failed (Beggs-Brill, 6000 ft at 5 deg downhill, THP 450 psia: 38.35 psia at 6048.5 STB/d, where the flow is choked near 53 psia); they now raise ``RuntimeError`` naming critical flow, and ``make_vfpinj`` writes its 1.0E-6 sentinel there as for any undeliverable point. Producers whose THP is below the critical exit pressure for the rate (gas wells at low THP) now get a ``RuntimeWarning``; their BHP is unchanged. ``fthp`` for an injector now treats a choked or diverged trial THP as too low, so it solves where it used to fail to bracket. ``fthp``, ``outflow_curve`` and ``operating_point`` warn once for their result, not for trial points. No documented value moves.
+- **DCA: ``arps_cum`` is accurate to machine precision near b = 1 and at small b.** It now uses the Box-Cox form; the former power form lost up to 4.2e-3 relative within 1e-12 of b = 1 and 8.2e-8 at b = 1e-8 (now 3.3e-16 or better against a 50-digit reference).
+
 Changelist in 3.10.2:
 
 - **AI agents: MCP server published.** ``pyrestoolbox-mcp`` (a separate package, Python 3.10+) lets Claude, Cursor, VS Code Copilot and other Model Context Protocol hosts search, read up on and call every public function; set up with ``claude mcp add pyrestoolbox -- uvx pyrestoolbox-mcp``, or install it with the library as ``pip install "pyrestoolbox[mcp]"`` (new extra; skipped on Python 3.9). A Docker image for HTTP deployment is at ``ghcr.io/mwburgoyne/pyrestoolbox-mcp``. See the README.
