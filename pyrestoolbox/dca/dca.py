@@ -62,6 +62,7 @@ import numpy as np
 from dataclasses import dataclass, field
 from typing import Optional, Union
 from numpy.typing import ArrayLike
+from scipy.special import boxcox1p
 
 from pyrestoolbox.shared_fns import convert_to_numpy, process_output, ransac_linreg
 from pyrestoolbox._accelerator import RUST_AVAILABLE as _RUST_AVAILABLE
@@ -358,11 +359,14 @@ def arps_cum(qi: float, di: float, b: float, t: ArrayLike) -> Union[float, np.nd
         raise ValueError(f"b must be non-negative, got {b}")
 
     if b == 0:
-        Qcum = (qi / di) * (1.0 - np.exp(-di * t))
-    elif b == 1:
-        Qcum = (qi / di) * np.log(1.0 + di * t)
+        Qcum = (qi / di) * -np.expm1(-di * t)
     else:
-        Qcum = (qi / ((1.0 - b) * di)) * (1.0 - (1.0 + b * di * t) ** (-(1.0 - b) / b))
+        # Box-Cox form: Np = qi/(b di) * boxcox1p(b di t, lam), lam = 1 - 1/b.
+        # boxcox1p divides expm1(lam*log1p(x)) by the same rounded lam, so the
+        # rounding in lam cancels and b = 1 (lam = 0, harmonic log) needs no branch.
+        # The naive power form lost up to 4e-3 relative within 1e-12 of b = 1
+        # and 8e-8 at b = 1e-8.
+        Qcum = (qi / (b * di)) * boxcox1p(b * di * t, 1.0 - 1.0 / b)
 
     return process_output(Qcum, is_list)
 

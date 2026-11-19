@@ -93,6 +93,26 @@ def test_arps_cum_at_zero():
     assert abs(dca.arps_cum(1000, 0.1, 1.0, 0)) < 1e-10
 
 
+def test_arps_cum_precision_near_b1_and_small_b():
+    """Box-Cox form holds full precision near b = 1 and at tiny b.
+
+    References are 50-digit mpmath values (qi=1000, di=0.01, t=1/365/36500).
+    The previous naive power form erred by up to 4e-3 relative within 1e-12
+    of b = 1 and 8e-8 at b = 1e-8.
+    """
+    t = np.array([1.0, 365.0, 36500.0])
+    refs = {
+        1e-8: [995.01662508336006, 97400.887828132308, 100000.00100000001],
+        1 - 1e-12: [995.03308531680827, 153686.72195988359, 590263.33333888512],
+        1.0: [995.03308531680831, 153686.7219599265, 590263.33334013663],
+        1 + 1e-12: [995.0330853168083, 153686.7219599694, 590263.33334138824],
+        2.0: [995.04938362077953, 188097.20581775867, 2603701.1669191549],
+    }
+    for b, ref in refs.items():
+        got = dca.arps_cum(1000, 0.01, b, t)
+        assert np.max(np.abs(got / np.array(ref) - 1.0)) < 1e-14, b
+
+
 # ======================== duong tests ========================
 
 def test_duong_rate_basic():
