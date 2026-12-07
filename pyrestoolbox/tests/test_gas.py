@@ -1318,3 +1318,83 @@ def test_bur_is_silent_alias_for_bns():
     with pytest.raises(ValueError) as e:
         gas.gas_z(p=2000, sg=0.7, degf=150, cmethod='NOSUCH')
     assert 'BUR' not in str(e.value) and 'BNS' in str(e.value)
+
+
+# =============================================================================
+# Metric / ugz consistency (gaps found by mutation testing, 6 December 2026).
+# Self-checking: each metric call must equal the field call after unit
+# conversion, so no external reference values are needed.
+# =============================================================================
+
+from pyrestoolbox.constants import PSI_TO_BAR
+
+_P_PSI = np.array([300.0, 1500.0, 4000.0, 8000.0])
+_DEGF = 220.0
+_DEGC = (_DEGF - 32.0) / 1.8
+_INERTS = dict(co2=0.08, h2s=0.04, n2=0.03)
+_ZC_PAIRS = [('DAK', 'PMC'), ('DAK', 'SUT'), ('HY', 'PMC'), ('BNS', 'BNS')]
+
+
+@pytest.mark.parametrize("zmethod,cmethod", _ZC_PAIRS)
+def test_gas_z_metric_matches_field(zmethod, cmethod):
+    """gas_z(metric=True) in barsa/degC equals gas_z in psia/degF, array and scalar."""
+    kw = dict(sg=0.72, zmethod=zmethod, cmethod=cmethod, **_INERTS)
+    z_f = gas.gas_z(p=_P_PSI, degf=_DEGF, **kw)
+    z_m = gas.gas_z(p=_P_PSI * PSI_TO_BAR, degf=_DEGC, metric=True, **kw)
+    np.testing.assert_allclose(z_m, z_f, rtol=1e-9)
+    assert gas.gas_z(p=_P_PSI[1] * PSI_TO_BAR, degf=_DEGC, metric=True, **kw) == \
+        pytest.approx(z_f[1], rel=1e-9)
+
+
+@pytest.mark.parametrize("zmethod,cmethod", _ZC_PAIRS)
+def test_gas_ug_metric_matches_field(zmethod, cmethod):
+    """gas_ug(metric=True) equals the field call (viscosity is cP in both systems)."""
+    kw = dict(sg=0.72, zmethod=zmethod, cmethod=cmethod, **_INERTS)
+    u_f = gas.gas_ug(p=_P_PSI, degf=_DEGF, **kw)
+    u_m = gas.gas_ug(p=_P_PSI * PSI_TO_BAR, degf=_DEGC, metric=True, **kw)
+    np.testing.assert_allclose(u_m, u_f, rtol=1e-9)
+    assert gas.gas_ug(p=_P_PSI[2] * PSI_TO_BAR, degf=_DEGC, metric=True, **kw) == \
+        pytest.approx(u_f[2], rel=1e-9)
+
+
+@pytest.mark.parametrize("cmethod", ['PMC', 'SUT', 'BNS'])
+def test_gas_tc_pc_metric_units(cmethod):
+    """gas_tc_pc(metric=True) returns K and barsa; user Tc/Pc in K/barsa round-trip unchanged."""
+    tc_r, pc_psi = gas.gas_tc_pc(sg=0.72, cmethod=cmethod, **_INERTS)
+    tc_k, pc_bar = gas.gas_tc_pc(sg=0.72, cmethod=cmethod, metric=True, **_INERTS)
+    assert tc_k == pytest.approx(tc_r / 1.8, rel=1e-12)
+    assert pc_bar == pytest.approx(pc_psi * PSI_TO_BAR, rel=1e-12)
+    tc_u, pc_u = gas.gas_tc_pc(sg=0.72, cmethod=cmethod, tc=210.0, pc=46.0, metric=True)
+    assert tc_u == pytest.approx(210.0, rel=1e-12)
+    assert pc_u == pytest.approx(46.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("zmethod,cmethod", [('DAK', 'PMC'), ('HY', 'SUT'), ('BNS', 'BNS')])
+def test_user_tc_pc_metric_matches_field(zmethod, cmethod):
+    """User-supplied Tc/Pc in K/barsa give the same Z and viscosity as degR/psia."""
+    tc_r, pc_psi = 380.0, 670.0
+    kw = dict(sg=0.72, zmethod=zmethod, cmethod=cmethod)
+    f = dict(p=_P_PSI, degf=_DEGF, tc=tc_r, pc=pc_psi, **kw)
+    m = dict(p=_P_PSI * PSI_TO_BAR, degf=_DEGC, tc=tc_r / 1.8, pc=pc_psi * PSI_TO_BAR, metric=True, **kw)
+    np.testing.assert_allclose(gas.gas_z(**m), gas.gas_z(**f), rtol=1e-9)
+    np.testing.assert_allclose(gas.gas_ug(**m), gas.gas_ug(**f), rtol=1e-9)
+
+
+@pytest.mark.parametrize("zmethod,cmethod", _ZC_PAIRS)
+def test_gas_ug_ugz_equals_ug_times_z(zmethod, cmethod):
+    """ugz=True returns viscosity x Z, for both computed and user-supplied Z."""
+    kw = dict(sg=0.72, degf=_DEGF, zmethod=zmethod, cmethod=cmethod, **_INERTS)
+    z = gas.gas_z(p=_P_PSI, **kw)
+    ug = gas.gas_ug(p=_P_PSI, **kw)
+    np.testing.assert_allclose(gas.gas_ug(p=_P_PSI, ugz=True, **kw), ug * z, rtol=1e-9)
+    np.testing.assert_allclose(gas.gas_ug(p=_P_PSI, zee=z, ugz=True, **kw), ug * z, rtol=1e-9)
+
+
+@pytest.mark.parametrize("cmethod", ['PMC', 'SUT', 'BNS'])
+def test_gas_tc_pc_single_sided_override(cmethod):
+    """Supplying only Tc (or only Pc) overrides that value and keeps the computed other one."""
+    tc0, pc0 = gas.gas_tc_pc(sg=0.72, cmethod=cmethod, **_INERTS)
+    assert gas.gas_tc_pc(sg=0.72, cmethod=cmethod, pc=650.0, **_INERTS) == pytest.approx((tc0, 650.0), rel=1e-12)
+    assert gas.gas_tc_pc(sg=0.72, cmethod=cmethod, tc=390.0, **_INERTS) == pytest.approx((390.0, pc0), rel=1e-12)
+    tck, pcb = gas.gas_tc_pc(sg=0.72, cmethod=cmethod, pc=45.0, metric=True, **_INERTS)
+    assert (tck, pcb) == pytest.approx((tc0 / 1.8, 45.0), rel=1e-12)
