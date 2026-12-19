@@ -1,6 +1,6 @@
 [package]
 name = "pyrestoolbox-native"
-version = "3.10.2"
+version = "3.10.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rust acceleration extensions for pyResToolbox"
