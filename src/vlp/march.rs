@@ -5,7 +5,7 @@
 
 use super::constants::*;
 use crate::pseudopressure::GasState;
-use super::friction::{duns_ros_rough_fanning, serghides_fanning};
+use super::friction::{duns_ros_rough_fanning, rough_fanning, serghides_fanning};
 use super::holdup_bb::*;
 use super::holdup_gray::{gray_effective_roughness, gray_liquid_holdup};
 use super::holdup_wg::{wg_friction_gradient_lm, wg_void_fraction};
@@ -186,11 +186,74 @@ fn condensate_vis(
 
 /// Hagedorn-Brown gradient: polynomial holdup, Orkiszewski bubble flow,
 /// Serghides friction. Port of nodal.py _hb_gradient_gas.
+fn hb_poly(c: &[f64], x: f64) -> f64 {
+    c.iter().rev().fold(0.0, |acc, &k| acc * x + k)
+}
+
+/// C1 continuation past a chart end at signed outward distance dx. Port of nodal.py
+/// _hb_saturate.
+fn hb_saturate(y_e: f64, s_e: f64, dx: f64, span: f64) -> f64 {
+    let t = span / s_e.abs();
+    y_e + span.copysign(s_e * dx) * (1.0 - (-dx.abs() / t).exp())
+}
+
+fn hb_cnl_log(x1: f64) -> f64 {
+    if x1 < CNL_X_LO {
+        hb_saturate(CNL_Y_LO, CNL_S_LO, x1 - CNL_X_LO, CNL_END_DLOG)
+    } else if x1 > CNL_X_HI {
+        hb_saturate(CNL_Y_HI, CNL_S_HI, x1 - CNL_X_HI, CNL_END_DLOG)
+    } else {
+        hb_poly(&CNL_C, x1)
+    }
+}
+
+fn hb_yl_psi(lf1: f64) -> f64 {
+    if lf1 < HB_LF1_MIN {
+        YL_Y_LO * (YL_S_LO * (lf1 - HB_LF1_MIN) / YL_Y_LO).exp()
+    } else if lf1 > HB_LF1_MAX {
+        hb_saturate(YL_Y_HI, YL_S_HI, lf1 - HB_LF1_MAX, 1.0 - YL_Y_HI)
+    } else {
+        hb_poly(&YL_C, lf1)
+    }
+}
+
+fn hb_psi(x2: f64) -> f64 {
+    1.0 + PSI_A1 * ((-PSI_B1 * (-PSI_C1 * x2).exp()).exp() - (-PSI_B1).exp())
+        + PSI_A2 * ((-PSI_B2 * (-PSI_C2 * x2).exp()).exp() - (-PSI_B2).exp())
+}
+
+/// Hagedorn and Brown (1965) holdup from Figs 12, 13 and 9. Port of nodal.py
+/// _hb_chart_holdup.
+fn hb_chart_holdup(nvl: f64, nvg: f64, nd: f64, nl: f64, p_avg: f64) -> f64 {
+    let cnl = 10.0_f64.powf(hb_cnl_log(log10_safe(nl) + 3.0));
+    let nvg_safe = nvg.max(1e-10);
+    let f1 = nvl * p_avg.powf(0.1) * cnl / (nvg_safe.powf(F1_VG_EXP) * F1_P_ATM.powf(0.1) * nd);
+    let f2 = nvg * nl.powf(F2_VISC_EXP) / nd.powf(F2_DIAM_EXP);
+    clamp(hb_psi(f2) * hb_yl_psi(log10_safe(f1) + 6.0), 0.0, 1.0)
+}
+
+/// Weight of the Griffith bubble gradient: smoothstep across L_B (1 -/+ band). Port of
+/// nodal.py _hb_bubble_weight.
+fn hb_bubble_weight(v_sg: f64, v_m: f64, diam_ft: f64) -> f64 {
+    if v_m <= 0.0 {
+        return 0.0;
+    }
+    let lb = (ORK_LB_A + ORK_LB_B * v_m * v_m / diam_ft).max(ORK_LB_MIN);
+    let (lo, hi) = (lb * (1.0 - HB_BUBBLE_BAND), lb * (1.0 + HB_BUBBLE_BAND));
+    let w = clamp((hi - v_sg / v_m) / (hi - lo), 0.0, 1.0);
+    w * w * (3.0 - 2.0 * w)
+}
+
+/// Modified Hagedorn-Brown gradient with Orkiszewski (1967) Griffith bubble flow
+/// (liquid-only friction, no kinetic term), blended across the bubble boundary. Port of
+/// nodal.py _hb_gradient_gas.
 fn hb_gradient(s: &SegmentState) -> GradParts {
     let ul = s.v_sl;
     let ugas = s.v_sg;
     let ift = s.sigma;
     let rho_l = s.rho_l;
+    let sign = if s.injection { -1.0 } else { 1.0 };
+    let sin_t = s.theta.sin();
 
     let nvl = DG_VEL * ul * (rho_l / ift).powf(0.25);
     let nvg = DG_VEL * ugas * (rho_l / ift).powf(0.25);
@@ -203,52 +266,8 @@ fn hb_gradient(s: &SegmentState) -> GradParts {
         nl = 1e-8;
     }
 
-    let x1 = log10_safe(nl.clamp(HB_NL_MIN, HB_NL_MAX)) + 3.0;
-    let cnl = 10.0_f64.powf(
-        CNL_C0 + CNL_C1 * x1 + CNL_C2 * x1 * x1 + CNL_C3 * x1.powi(3) + CNL_C4 * x1.powi(4),
-    );
-
-    let nvg_safe = nvg.max(1e-10);
-    let f1 = nvl * s.p_avg.powf(0.1) * cnl / (nvg_safe.powf(F1_VG_EXP) * F1_P_ATM.powf(0.1) * nd);
-
-    let lf1 = (log10_safe(f1) + 6.0).min(HB_LF1_MAX);
-    let mut ylonsi =
-        YL_C0 + YL_C1 * lf1 + YL_C2 * lf1.powi(2) + YL_C3 * lf1.powi(3) + YL_C4 * lf1.powi(4);
-    ylonsi = ylonsi.max(0.0);
-
-    let mut f2 = nvg * nl.powf(F2_VISC_EXP) / nd.powf(F2_DIAM_EXP);
-    f2 = f2.clamp(SC_F2_CLAMP, HB_F2_MAX);
-
-    let mut si = SC_C0 + SC_C1 * f2 + SC_C2 * f2 * f2 + SC_C3 * f2.powi(3) + SC_C4 * f2.powi(4);
-    if f2 <= SC_F2_FLOOR {
-        si = 1.0;
-    }
-
-    let mut yl = clamp(si * ylonsi, 0.0, 1.0);
-
-    // Modified HB (Brill & Mukherjee 1999, s4.2.1): holdup never below the
-    // no-slip holdup (mirrors Python _hb_gradient_gas)
-    yl = yl.max(s.lambda_l);
-
-    // Orkiszewski bubble flow correction
-    let vm = ugas + ul;
-    let vs = ORK_VS;
-    let mut lb = ORK_LB_A + ORK_LB_B * vm * vm / s.diam_ft;
-    if lb < ORK_LB_MIN {
-        lb = ORK_LB_MIN;
-    }
-    let mut regime = REGIME_HB;
-    if vm > 0.0 {
-        let b_ratio = ugas / vm;
-        if b_ratio < lb {
-            let disc = (1.0 + vm / vs).powi(2) - 4.0 * ugas / vs;
-            if disc >= 0.0 {
-                yl = 1.0 - 0.5 * (1.0 + vm / vs - disc.sqrt());
-                yl = clamp(yl, 0.0, 1.0);
-                regime = REGIME_HB_BUBBLE;
-            }
-        }
-    }
+    // Modified HB (Brill & Mukherjee 1999, s4.2.1): holdup never below the no-slip holdup
+    let yl = hb_chart_holdup(nvl, nvg, nd, nl, s.p_avg).max(s.lambda_l);
 
     // Reynolds and friction (mass-flow basis)
     let mflow_pd = (s.mflow_l + s.mflow_g) * SEC_PER_DAY;
@@ -264,16 +283,33 @@ fn hb_gradient(s: &SegmentState) -> GradParts {
     let rho_avg = yl * rho_l + (1.0 - yl) * s.rho_g;
 
     let fric_term = f * mflow_pd.powi(2) / HB_FRIC_K / s.diam_ft.powi(5) / rho_avg;
+    let vm = ugas + ul;
     // Hagedorn & Brown (1965) Eq. 1 kinetic term in differential form (see
     // nodal.py _hb_gradient_gas).
     let ek = rho_avg * vm * ugas / (GC * s.p_avg * IN2_PER_FT2);
-    let sign = if s.injection { -1.0 } else { 1.0 };
+    let grav = rho_avg * sin_t / IN2_PER_FT2;
+    let fric = sign * fric_term / IN2_PER_FT2;
+
+    let w = hb_bubble_weight(ugas, vm, s.diam_ft);
+    let disc = (1.0 + vm / ORK_VS).powi(2) - 4.0 * ugas / ORK_VS;
+    if w <= 0.0 || disc < 0.0 || ul <= 0.0 {
+        return GradParts { grav, fric, ek, holdup: yl, regime: REGIME_HB };
+    }
+
+    // Griffith bubble flow, Orkiszewski (1967) Eqs C-1 to C-3
+    let yl_b = clamp(1.0 - 0.5 * (1.0 + vm / ORK_VS - disc.sqrt()), 1e-12, 1.0);
+    let rho_b = yl_b * rho_l + (1.0 - yl_b) * s.rho_g;
+    let v_l = ul / yl_b;
+    let n_re_l = rho_l * v_l * s.diam_ft / (s.mu_l * CP_TO_LBFTS);
+    let f_b = serghides_fanning(n_re_l, eond);
+    let fric_b = sign * 2.0 * f_b * rho_l * v_l * v_l / (GC * s.diam_ft) / IN2_PER_FT2;
+
     GradParts {
-        grav: rho_avg * s.theta.sin() / IN2_PER_FT2,
-        fric: sign * fric_term / IN2_PER_FT2,
-        ek,
-        holdup: yl,
-        regime,
+        grav: w * rho_b * sin_t / IN2_PER_FT2 + (1.0 - w) * grav,
+        fric: w * fric_b + (1.0 - w) * fric,
+        ek: (1.0 - w) * ek,
+        holdup: w * yl_b + (1.0 - w) * yl,
+        regime: if w >= 0.5 { REGIME_HB_BUBBLE } else { REGIME_HB },
     }
 }
 
@@ -327,17 +363,21 @@ fn gray_gradient(s: &SegmentState) -> GradParts {
     let eps_eff = gray_effective_roughness(s.rough_ft, s.sigma, s.rho_ns, s.v_sl, s.v_sg);
     let eps_d = (eps_eff / s.diam_ft).min(GRAY_EPS_D_MAX);
 
-    let mu_ns = s.mu_l * s.lambda_l + s.mu_g * (1.0 - s.lambda_l);
-    let mu_ns_lbfts = mu_ns * CP_TO_LBFTS;
-    let n_re = if mu_ns_lbfts > 0.0 {
-        s.rho_ns * s.v_m * s.diam_ft / mu_ns_lbfts
-    } else {
-        0.0
-    };
-
+    // Gray (1974, API RP 14B): fully rough friction on the effective roughness,
+    // independent of Reynolds number; gas-free liquid uses Serghides at the actual
+    // Re (Python _gray_gradient_gas).
     let f_moody = if eps_d > DR_EPS_D_MIN {
         4.0 * duns_ros_rough_fanning(eps_d)
+    } else if s.v_sg >= GRAY_SP_LIQ_FRAC * s.v_m {
+        // same liquid-only test as gray_effective_roughness
+        4.0 * rough_fanning(eps_d)
     } else {
+        let mu_l_lbfts = s.mu_l * CP_TO_LBFTS;
+        let n_re = if mu_l_lbfts > 0.0 {
+            s.rho_ns * s.v_m * s.diam_ft / mu_l_lbfts
+        } else {
+            0.0
+        };
         4.0 * serghides_fanning(n_re, eps_d)
     };
 

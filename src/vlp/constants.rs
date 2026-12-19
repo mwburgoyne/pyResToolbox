@@ -45,39 +45,31 @@ pub const DG_VEL: f64 = 1.938; // Velocity number coefficient
 pub const DG_DIAM: f64 = 120.872; // Pipe diameter number coefficient
 pub const DG_VISC: f64 = 0.15726; // Viscosity number coefficient
 
-// CNL polynomial coefficients (5-term)
-pub const CNL_C0: f64 = -2.69851;
-pub const CNL_C1: f64 = 0.1584095;
-pub const CNL_C2: f64 = -0.5509976;
-pub const CNL_C3: f64 = 0.5478492;
-pub const CNL_C4: f64 = -0.1219458;
-
-// YL/NSI holdup polynomial coefficients (5-term)
-pub const YL_C0: f64 = -0.10306578;
-pub const YL_C1: f64 = 0.617774;
-pub const YL_C2: f64 = -0.632946;
-pub const YL_C3: f64 = 0.29598;
-pub const YL_C4: f64 = -0.0401;
-
-// S-correction polynomial coefficients (5-term)
-pub const SC_C0: f64 = 0.9116257;
-pub const SC_C1: f64 = -4.821756;
-pub const SC_C2: f64 = 1232.25;
-pub const SC_C3: f64 = -22253.58;
-pub const SC_C4: f64 = 116174.3;
-
-// S-correction thresholds
-pub const SC_F2_CLAMP: f64 = 0.012; // f2 lower clamp
-pub const SC_F2_FLOOR: f64 = 0.001; // f2 floor where S = 1.0
-
-// Hagedorn and Brown (1965) chart limits: the fits are held at the chart ends
-// rather than extrapolated (CNL chart N_L 0.002-0.4, Brown and Beggs 1977; psi
-// chart ends near f2 0.09; H_L/psi held at its fit maximum, the chart saturating
-// at 1). Python _HB_NL_MIN etc., nodal.py.
-pub const HB_NL_MIN: f64 = 0.002;
-pub const HB_NL_MAX: f64 = 0.4;
-pub const HB_LF1_MAX: f64 = 3.6722855; // log10(f1)+6 at the H_L/psi fit maximum
-pub const HB_F2_MAX: f64 = 0.09;
+// Hagedorn and Brown (1965) holdup charts: custom fits by the author (M. Burgoyne,
+// December 2026), not taken from any published fit, to a digitisation of the paper's
+// Figs 12, 13 and 9; C1 continuations past the chart ends. Mirrors nodal.py (see the
+// comments there for ranges, errors and end handling).
+pub const CNL_C: [f64; 8] = [-2.741320068, 0.2716278504, -1.145277585, 2.799680226, -3.246150725, 1.954845409, -0.5725591928, 0.0641967938];
+pub const YL_C: [f64; 8] = [0.01305349555, 0.09846105936, -0.1002174982, 0.4782906094, -0.5900103688, 0.3159554989, -0.07506923581, 0.006514646455];
+pub const CNL_X_LO: f64 = 0.2833012287035497;
+pub const CNL_X_HI: f64 = 2.6794278966121188;
+pub const CNL_Y_LO: f64 = -2.7102585449437613;
+pub const CNL_S_LO: f64 = 0.05849984186388771;
+pub const CNL_Y_HI: f64 = -1.9413146983314236;
+pub const CNL_S_HI: f64 = 0.2950572284586194;
+pub const CNL_END_DLOG: f64 = 0.01;
+pub const HB_LF1_MIN: f64 = 0.388900;
+pub const HB_LF1_MAX: f64 = 3.682778;
+pub const YL_Y_LO: f64 = 0.05338367878834393;
+pub const YL_S_LO: f64 = 0.1309999999939582;
+pub const YL_Y_HI: f64 = 0.9852006967230363;
+pub const YL_S_HI: f64 = 0.18077592281182198;
+pub const PSI_A1: f64 = 0.5942768236;
+pub const PSI_B1: f64 = 29.49586559;
+pub const PSI_C1: f64 = 132.2528994;
+pub const PSI_A2: f64 = 0.3257195029;
+pub const PSI_B2: f64 = 4.178369341;
+pub const PSI_C2: f64 = 29.27069552;
 
 // f1 exponents
 pub const F1_VG_EXP: f64 = 0.575; // Gas velocity number exponent
@@ -92,6 +84,8 @@ pub const ORK_VS: f64 = 0.8; // Bubble slip velocity (ft/s)
 pub const ORK_LB_A: f64 = 1.071; // Bubble flow boundary coefficient
 pub const ORK_LB_B: f64 = -0.2218; // Bubble flow boundary velocity coefficient
 pub const ORK_LB_MIN: f64 = 0.13; // Minimum bubble flow boundary
+// Bubble/HB smoothstep band about L_B (numerical choice; nodal.py _HB_BUBBLE_BAND)
+pub const HB_BUBBLE_BAND: f64 = 0.1;
 
 // HB Reynolds/friction dimensional constants
 // Hagedorn and Brown (1965), JPT 17(4): two-phase Reynolds number

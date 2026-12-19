@@ -522,6 +522,39 @@ def test_operating_point_reports_converged_flag():
                              gsg=0.65, cgr=0, qw_bwpd=0, api=45, oil_vis=1.0)
     assert 'converged' in result
     assert result['converged'] is True
+    assert result['stable'] is True
+    assert len(result['crossings']) == 1
+    assert result['crossings'][0]['rate'] == result['rate']
+
+
+def test_operating_point_reports_unstable_crossing():
+    """An oil well whose VLP turns up at low rate crosses the IPR twice: the
+    higher-rate crossing is the stable operating point, the lower one unstable.
+    Both crossings must lie on the IPR and the VLP (residual check), metric too."""
+    c = Completion(tid=2.441, length=8000, tht=100, bht=180)
+    r = Reservoir(pr=2000, degf=180, k=50, h=30, re=1500, rw=0.35, S=0, D=0.0)
+    kw = dict(thp=100, completion=c, reservoir=r, vlpmethod='BB', well_type='oil',
+              gor=1500, wc=0.0, api=35, pb=1900, rsb=1500, n_points=40)
+    res = operating_point(**kw)
+    assert res['converged'] and res['stable'] is True
+    xs = res['crossings']
+    assert len(xs) == 2
+    assert xs[0]['rate'] == res['rate'] and xs[0]['stable'] is True
+    assert xs[1]['stable'] is False and xs[1]['rate'] < xs[0]['rate']
+    for x in xs:
+        vlp = fbhp(thp=100, completion=c, vlpmethod='BB', well_type='oil',
+                   qt_stbpd=x['rate'], gor=1500, wc=0.0, api=35, pb=1900, rsb=1500)
+        assert abs(vlp - x['bhp']) < 1e-6
+    rm = operating_point(**dict(kw, thp=100 / 14.5038, pb=1900 / 14.5038,
+                                gor=1500 * 0.178108, rsb=1500 * 0.178108,
+                                reservoir=Reservoir(pr=2000 / 14.5038, degf=(180 - 32) / 1.8,
+                                                    k=50, h=30 / 3.28084, re=1500 / 3.28084,
+                                                    rw=0.35 / 3.28084, S=0, D=0.0, metric=True),
+                                completion=Completion(tid=2.441 * 25.4, length=8000 / 3.28084,
+                                                      tht=(100 - 32) / 1.8, bht=(180 - 32) / 1.8,
+                                                      metric=True),
+                                metric=True))
+    assert [x['stable'] for x in rm['crossings']] == [True, False]
 
 
 # ============================================================================
@@ -1071,13 +1104,106 @@ def test_operating_point_converges_across_vlp_step():
 def test_hb_chart_fits_held_at_chart_limits():
     """The Hagedorn-Brown CNL fit fell past N_L 0.4 where the chart is flat; holding the
     chart inputs at their limits moves this 15 API case from 3118.5 to 3175.2 psia
-    (3174.2 with Churchill transition friction)."""
+    (3174.2 with Churchill transition friction; 3215.8 with the holdup charts refitted to
+    the 1965 paper, December 2026)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.992, length=8000, tht=100, bht=200)
     bhp = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=1000,
                      gor=100, wc=0, pb=3000, rsb=100, api=15)
-    assert abs(bhp - 3174.16) < 0.5
+    assert abs(bhp - 3215.82) < 0.5
 
+
+# Hagedorn and Brown (1965) chart readings (Figs 12, 13, 9), from a digitisation of the
+# paper's 300 dpi scan, 15-point median smoothed. Reading uncertainty about 0.007 log10
+# CNL, 0.005-0.01 H_L/psi and 0.005 psi.
+_HB_FIG12 = [(0.002, 0.00195), (0.005, 0.00216), (0.01, 0.00243), (0.03, 0.00326),
+             (0.1, 0.00653), (0.2, 0.00918), (0.4, 0.01106)]
+_HB_FIG13 = [(3e-6, 0.067), (1e-5, 0.149), (3e-5, 0.21), (1e-4, 0.338), (3e-4, 0.545),
+             (1e-3, 0.832), (3e-3, 0.962)]
+_HB_FIG9 = [(0.015, 1.021), (0.02, 1.1), (0.03, 1.398), (0.04, 1.594), (0.05, 1.685),
+            (0.06, 1.742), (0.07, 1.78), (0.08, 1.808)]
+
+
+def test_hb_chart_fits_match_paper():
+    """The holdup chart fits reproduce Hagedorn and Brown (1965) Figs 12, 13 and 9 to
+    within reading accuracy (the uncited fits they replace were 0.05 log10 CNL, 0.04
+    H_L/psi and 0.06 psi off)."""
+    import math
+    from pyrestoolbox.nodal import nodal as nd
+    for nl, cnl in _HB_FIG12:
+        assert abs(nd._hb_cnl_log(math.log10(nl) + 3.0) - math.log10(cnl)) < 0.012
+    for x1, hl in _HB_FIG13:
+        assert abs(nd._hb_yl_psi(math.log10(x1) + 6.0) - hl) < 0.01
+    for x2, psi in _HB_FIG9:
+        assert abs(nd._hb_psi(x2) - psi) < 0.012
+
+
+def test_hb_chart_fits_smooth_beyond_chart_ends():
+    """No clamps: each chart function is monotone and continuous in value and slope at
+    its chart ends; past them CNL moves at most 0.01 log10, H_L/psi saturates at 1 above
+    and decays to 0 below, and psi rises from exactly 1 at X2 = 0 to at most 1.915."""
+    import numpy as np
+    from pyrestoolbox.nodal import nodal as nd
+    h = 1e-7
+    for fn, x_ends in ((nd._hb_cnl_log, (nd._CNL_X_LO, nd._CNL_X_HI)),
+                       (nd._hb_yl_psi, (nd._HB_LF1_MIN, nd._HB_LF1_MAX))):
+        for xe in x_ends:
+            assert abs(fn(xe - h) - fn(xe + h)) < 1e-6
+            s_in = (fn(xe + 2 * h) - fn(xe + h)) / h
+            s_out = (fn(xe - h) - fn(xe - 2 * h)) / h
+            assert abs(s_in - s_out) < 1e-4 * max(1.0, abs(s_in))
+    cnl = [nd._hb_cnl_log(x) for x in np.linspace(-3.0, 6.0, 2000)]
+    assert np.all(np.diff(cnl) >= 0)   # saturates to a float plateau far out
+    assert nd._CNL_Y_LO - 0.01 - 1e-12 <= cnl[0] and cnl[-1] <= nd._CNL_Y_HI + 0.01 + 1e-12
+    yl = [nd._hb_yl_psi(x) for x in np.linspace(-4.0, 8.0, 2000)]
+    assert np.all(np.diff(yl) >= 0) and 0.0 <= yl[0] < 1e-4 and 0.9999 < yl[-1] <= 1.0
+    psi = [nd._hb_psi(x) for x in np.linspace(0.0, 2.0, 4001)]
+    assert np.all(np.diff(psi) >= 0) and abs(psi[0] - 1.0) < 1e-15 and psi[-1] < 1.916
+
+
+def _hb_state(v_sg, v_sl, diam_ft=0.2, rho_l=55.0, rho_g=5.0, mu_l=2.0):
+    import math
+    area = math.pi * diam_ft ** 2 / 4.0
+    return {'v_sg': v_sg, 'v_sl': v_sl, 'sigma': 25.0, 'rho_l': rho_l, 'rho_g': rho_g,
+            'injection': False, 'theta': math.pi / 2, 'diam_ft': diam_ft, 'mu_l': mu_l,
+            'mu_g': 0.015, 'ql_loc': 1.0, 'p_avg': 1500.0,
+            'lambda_l': v_sl / (v_sg + v_sl), 'mflow_l': rho_l * v_sl * area,
+            'mflow_g': rho_g * v_sg * area, 'rough': 0.0006, 'tid': diam_ft * 12.0}
+
+
+def test_hb_bubble_blend_is_continuous():
+    """The Griffith bubble and HB gradients are blended across v_sg/v_m in L_B (1 -/+ 0.1):
+    the total gradient has no step there (it jumped at L_B before)."""
+    import numpy as np
+    from pyrestoolbox.nodal import nodal as nd
+    v_m = 3.0
+    lb = max(nd._ORK_LB_A + nd._ORK_LB_B * v_m ** 2 / 0.2, nd._ORK_LB_MIN)
+    tot = []
+    for b in np.linspace(lb * 0.8, lb * 1.2, 801):
+        g, f, ek, yl, _ = nd._hb_gradient_gas(_hb_state(b * v_m, (1 - b) * v_m))
+        tot.append((g + f) / (1 - ek))
+    steps = np.abs(np.diff(tot))
+    assert steps.max() < 5 * np.median(steps) + 1e-12
+    w = [nd._hb_bubble_weight(b * v_m, v_m, 0.2) for b in (lb * 0.9, lb, lb * 1.1)]
+    assert w[0] == 1.0 and abs(w[1] - 0.5) < 1e-12 and w[2] == 0.0
+
+
+def test_hb_bubble_flow_liquid_only_friction():
+    """Inside bubble flow the gradient is Orkiszewski (1967) Eqs C-1 to C-3: Griffith
+    holdup, friction 2 f rho_L v_L^2/(g_c D) on v_L = v_sL/H_L at the liquid Reynolds
+    number, and no kinetic term."""
+    import math
+    from pyrestoolbox.nodal import nodal as nd
+    s = _hb_state(0.3, 2.7)
+    g, f, ek, yl, regime = nd._hb_gradient_gas(s)
+    v_m, vs = 3.0, nd._ORK_VS
+    hl = 1.0 - 0.5 * (1.0 + v_m / vs - math.sqrt((1.0 + v_m / vs) ** 2 - 4.0 * 0.3 / vs))
+    v_l = 2.7 / hl
+    re_l = 55.0 * v_l * 0.2 / (2.0 * 6.7197e-4)
+    ff = nd._serghides_fanning(re_l, 0.0006 / 2.4)
+    assert abs(yl - hl) < 1e-12 and ek == 0.0 and regime == nd._REGIME_HB_BUBBLE
+    assert abs(f - 2.0 * ff * 55.0 * v_l ** 2 / (32.174 * 0.2) / 144.0) < 1e-12
+    assert abs(g - (hl * 55.0 + (1 - hl) * 5.0) / 144.0) < 1e-12
 
 def test_friction_continuous_through_transition():
     """Fanning f jumped 60% at Re 2100 (16/Re to Colebrook); Churchill (1977) now covers
@@ -1117,7 +1243,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     """A 25 MMscf/d gas well in 1.995 in tubing at THP 50 psia: the gradient changes
     fastest just below the wellhead, so the first steps are short (never below the
     0.1 ft floor) and the BHP lands within 0.1% of a march converged at 1e-6 relative
-    tolerance (5029.08 psia). The former fixed 100-step march gave 4735.7 psia.
+    tolerance (4992.43 psia; 5029.08 before the December 2026 holdup refit). The former fixed 100-step march gave 4735.7 psia.
     THP 50 psia is below the critical exit pressure at this rate (Ek > 1 in the top
     feet), so fbhp warns; the value is unchanged by the warning."""
     import numpy as np
@@ -1129,7 +1255,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     h = np.diff(np.r_[0.0, r['step_md']])
     assert h.min() >= 0.1 - 1e-9 and h.max() <= 500.0 + 1e-9
     assert h[0] < 10.0 and abs(h.sum() - 10000) < 1e-6
-    assert abs(r['bhp'] - 5029.08) / 5029.08 < 1e-3
+    assert abs(r['bhp'] - 4992.43) / 4992.43 < 1e-3
 
 
 def test_fbhp_adaptive_step_grows_on_smooth_case():
@@ -1263,19 +1389,20 @@ def test_fthp_injector_with_choked_low_bracket():
 
 def test_producer_critical_flow_warns_once():
     """A gas producer below the critical exit THP warns and still returns the BHP;
-    above it, no warning. outflow_curve reports one summary warning."""
+    above it, no warning (critical exit THP about 170 psia here since the December 2026
+    holdup refit, below 100 before). outflow_curve reports one summary warning."""
     import warnings
     comp = Completion(tid=1.995, length=10000, tht=100, bht=250)
     kw = dict(vlpmethod='HB', well_type='gas', cgr=10, qw_bwpd=10)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         b50 = fbhp(thp=50, completion=comp, qg_mscfd=10000, **kw)
-        b150 = fbhp(thp=150, completion=comp, qg_mscfd=10000, **kw)
+        b200 = fbhp(thp=200, completion=comp, qg_mscfd=10000, **kw)
     crit = [x for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1
-    assert abs(b50 - 1915.2582) < 1e-3 and abs(b150 - 1918.3287) < 1e-3
+    assert abs(b50 - 1895.5773) < 1e-3 and abs(b200 - 1903.0391) < 1e-3
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)
     crit = [str(x.message) for x in w if 'critical' in str(x.message)]
-    assert len(crit) == 1 and crit[0].startswith('2 of 4 ')
+    assert len(crit) == 1 and crit[0].startswith('3 of 4 ')   # 2 of 4 before the 2026-12 HB refit

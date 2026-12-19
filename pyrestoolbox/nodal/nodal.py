@@ -186,40 +186,49 @@ _DG_VEL = 1.938                 # Velocity number coefficient
 _DG_DIAM = 120.872              # Pipe diameter number coefficient
 _DG_VISC = 0.15726              # Viscosity number coefficient
 
-# CNL polynomial coefficients (5-term)
-_CNL_C0 = -2.69851
-_CNL_C1 = 0.1584095
-_CNL_C2 = -0.5509976
-_CNL_C3 = 0.5478492
-_CNL_C4 = -0.1219458
-
-# YL/NSI holdup polynomial coefficients (5-term)
-_YL_C0 = -0.10306578
-_YL_C1 = 0.617774
-_YL_C2 = -0.632946
-_YL_C3 = 0.29598
-_YL_C4 = -0.0401
-
-# S-correction polynomial coefficients (5-term)
-_SC_C0 = 0.9116257
-_SC_C1 = -4.821756
-_SC_C2 = 1232.25
-_SC_C3 = -22253.58
-_SC_C4 = 116174.3
-
-# S-correction thresholds
-_SC_F2_CLAMP = 0.012            # f2 lower clamp
-_SC_F2_FLOOR = 0.001            # f2 floor where S=1.0
-
-# Hagedorn and Brown (1965) chart limits; the fits above are held at the chart ends
-# rather than extrapolated (CNL chart N_L 0.002-0.4, Brown and Beggs 1977; psi chart
-# ends near f2 0.09). Past them the fits diverge from the charts: CNL falls (0.0011
-# at N_L 2, chart flat at ~0.0115), H_L/psi falls to 0 by f1 0.05 (chart saturates
-# at 1) and psi reaches 11.6 at f2 0.15 (chart ~1.83 at its end).
-_HB_NL_MIN = 0.002
-_HB_NL_MAX = 0.4
-_HB_LF1_MAX = 3.6722855          # log10(f1)+6 at the H_L/psi fit maximum (f1 4.70e-3, 0.99504)
-_HB_F2_MAX = 0.09
+# Hagedorn and Brown (1965) holdup charts: custom fits by the author (M. Burgoyne, December
+# 2026), not taken from any published fit, to a digitisation of the paper's
+# Figs 12, 13 and 9 (300 dpi scan, 450-700 points per curve, reading uncertainty about
+# +-0.007 log10 CNL, +-0.005-0.01 H_L/psi, +-0.005 psi). Polynomials in ascending powers.
+# Every chart function is continuous in value and slope everywhere (no clamps), so
+# Newton-type solvers built on the gradient see no kinks: past a chart end a fit
+# continues as y_e + s_e T (1 - exp(-(x - x_e)/T)), matching the end value y_e and slope
+# s_e and saturating at y_e + s_e T (_hb_saturate).
+# Fig. 12: log10 CNL = poly(log10 N_L + 3) on the chart's N_L 0.00192-0.478 (max error
+# 0.011, mean 0.003 log10); past each end it moves at most _CNL_END_DLOG further.
+_CNL_C = (-2.741320068, 0.2716278504, -1.145277585, 2.799680226, -3.246150725, 1.954845409, -0.5725591928, 0.0641967938)
+_CNL_X_LO = 0.2833012287035497     # log10(0.00192) + 3
+_CNL_X_HI = 2.6794278966121188      # log10(0.478) + 3
+_CNL_Y_LO = -2.7102585449437613     # fit value and slope at the chart ends
+_CNL_S_LO = 0.05849984186388771
+_CNL_Y_HI = -1.9413146983314236
+_CNL_S_HI = 0.2950572284586194
+_CNL_END_DLOG = 0.01             # reading accuracy of Fig. 12
+# Fig. 13: H_L/psi = poly(log10 X1 + 6) on the chart's X1 2.45e-6 to 4.82e-3 (max error
+# 0.0083, mean 0.0025), with its slope at the chart start constrained to the chart's own
+# initial slope, 0.131 per decade (least squares over the first 0.3 decade). Above the
+# chart it saturates at 1 (the paper: the holdup factor goes to one as the gas rate goes
+# to zero); below it decays as y_e exp(s_e (x - x_e)/y_e) towards zero (the factor goes
+# to zero with the liquid rate).
+_YL_C = (0.01305349555, 0.09846105936, -0.1002174982, 0.4782906094, -0.5900103688, 0.3159554989, -0.07506923581, 0.006514646455)
+_HB_LF1_MIN = 0.388900          # log10(2.4485e-6) + 6, chart start
+_HB_LF1_MAX = 3.682778          # log10(4.817e-3) + 6, chart end
+_YL_Y_LO = 0.05338367878834393      # fit value and slope at the chart ends
+_YL_S_LO = 0.1309999999939582
+_YL_Y_HI = 0.9852006967230363
+_YL_S_HI = 0.18077592281182198
+# Fig. 9: psi(X2) with X2 = N_gv N_L^0.38 / N_D^2.14, a sum of two Gompertz curves
+# shifted to psi(0) = 1: psi = 1 + sum_i A_i [exp(-B_i exp(-C_i X2)) - exp(-B_i)].
+# Fitted with the toe (X2 < 0.022) weighted 4x: max error 0.031 on the steep section at
+# X2 0.026 (where 0.001 in X2 is 0.03 in psi), mean 0.004, toe 0.011, X2 > 0.06 0.005.
+# Monotone and bounded: 1.011 at X2 0.011, 1.828 at the chart end (0.089), 1.915 as
+# X2 -> infinity.
+_PSI_A1 = 0.5942768236
+_PSI_B1 = 29.49586559
+_PSI_C1 = 132.2528994
+_PSI_A2 = 0.3257195029
+_PSI_B2 = 4.178369341
+_PSI_C2 = 29.27069552
 
 # f1 exponents
 _F1_VG_EXP = 0.575              # Gas velocity number exponent
@@ -234,6 +243,10 @@ _ORK_VS = 0.8                   # Bubble slip velocity (ft/s)
 _ORK_LB_A = 1.071               # Bubble flow boundary coefficient
 _ORK_LB_B = -0.2218             # Bubble flow boundary velocity coefficient
 _ORK_LB_MIN = 0.13              # Minimum bubble flow boundary
+# Neither paper defines a transition, so holdup jumps at L_B (0.24 to 0.57 seen). The
+# bubble and HB gradients are blended across v_sg/v_m in L_B (1 -/+ _HB_BUBBLE_BAND) with
+# the C1 smoothstep 3w^2 - 2w^3: a numerical choice, not part of either published method.
+_HB_BUBBLE_BAND = 0.1
 
 # HB Reynolds/friction dimensional constants
 # Hagedorn and Brown (1965), JPT 17(4): two-phase Reynolds number
@@ -1102,6 +1115,12 @@ def _serghides_fanning(re, eps_d):
 #  Segment and Static Column Helpers
 # ============================================================================
 
+def _rough_fanning(eps_d):
+    """Fully rough (Re-independent) Fanning friction factor: the Colebrook (1939)
+    limit at infinite Re, Darcy f = 1/(-2 log10(eps_d/3.7))^2 (Nikuradse 1933)."""
+    return 0.25 / (2.0 * _log10(eps_d / _CW_ROUGH)) ** 2
+
+
 def _duns_ros_rough_fanning(eps_d):
     """Duns and Ros (1963) large-roughness Fanning friction factor (eps_d > 0.05)."""
     return 1.0 / (4.0 * _log10(_DR_LOG_K * eps_d)) ** 2 + _DR_ROUGH_K * eps_d ** _DR_ROUGH_EXP
@@ -1207,12 +1226,83 @@ def _static_oil_column_pressure(thp, length, tht, bht, wc, wsg,
 #  1. HAGEDORN-BROWN VLP
 # ============================================================================
 
+def _hb_poly(c, x):
+    """Evaluate the ascending-power polynomial c at x (Horner)."""
+    acc = 0.0
+    for coef in reversed(c):
+        acc = acc * x + coef
+    return acc
+
+
+def _hb_saturate(y_e, s_e, dx, span):
+    """C1 continuation past a chart end at distance dx (signed outward): matches the end
+    value y_e and slope s_e and moves at most span further (span > 0)."""
+    t = span / abs(s_e)
+    return y_e + math.copysign(span, s_e * dx) * (1.0 - math.exp(-abs(dx) / t))
+
+
+def _hb_cnl_log(x1):
+    """log10 CNL from Fig. 12 (x1 = log10 N_L + 3)."""
+    if x1 < _CNL_X_LO:
+        return _hb_saturate(_CNL_Y_LO, _CNL_S_LO, x1 - _CNL_X_LO, _CNL_END_DLOG)
+    if x1 > _CNL_X_HI:
+        return _hb_saturate(_CNL_Y_HI, _CNL_S_HI, x1 - _CNL_X_HI, _CNL_END_DLOG)
+    return _hb_poly(_CNL_C, x1)
+
+
+def _hb_yl_psi(lf1):
+    """H_L/psi from Fig. 13 (lf1 = log10 X1 + 6)."""
+    if lf1 < _HB_LF1_MIN:
+        return _YL_Y_LO * math.exp(_YL_S_LO * (lf1 - _HB_LF1_MIN) / _YL_Y_LO)
+    if lf1 > _HB_LF1_MAX:
+        return _hb_saturate(_YL_Y_HI, _YL_S_HI, lf1 - _HB_LF1_MAX, 1.0 - _YL_Y_HI)
+    return _hb_poly(_YL_C, lf1)
+
+
+def _hb_psi(x2):
+    """Secondary correction psi from Fig. 9."""
+    return (1.0 + _PSI_A1 * (math.exp(-_PSI_B1 * math.exp(-_PSI_C1 * x2)) - math.exp(-_PSI_B1))
+            + _PSI_A2 * (math.exp(-_PSI_B2 * math.exp(-_PSI_C2 * x2)) - math.exp(-_PSI_B2)))
+
+
+def _hb_chart_holdup(nvl, nvg, nd, nl, p_avg):
+    """Hagedorn and Brown (1965) holdup from Figs 12, 13 and 9 (fits above)."""
+    cnl = 10.0 ** _hb_cnl_log(_log10(nl) + 3.0)
+    nvg_safe = max(nvg, 1e-10)
+    f1 = nvl * p_avg ** 0.1 * cnl / (nvg_safe ** _F1_VG_EXP * _F1_P_ATM ** 0.1 * nd)
+    f2 = nvg * nl ** _F2_VISC_EXP / nd ** _F2_DIAM_EXP
+    return _clamp(_hb_psi(f2) * _hb_yl_psi(_log10(f1) + 6.0), 0.0, 1.0)
+
+
+def _hb_bubble_weight(v_sg, v_m, diam_ft):
+    """Weight of the Griffith bubble gradient (1 inside, 0 outside, smoothstep across the band).
+
+    Griffith and Wallis bubble boundary L_B = 1.071 - 0.2218 v_m^2/D, at least 0.13
+    (Orkiszewski 1967); the band is a numerical choice (see _HB_BUBBLE_BAND).
+    """
+    if v_m <= 0:
+        return 0.0
+    lb = max(_ORK_LB_A + _ORK_LB_B * v_m * v_m / diam_ft, _ORK_LB_MIN)
+    lo, hi = lb * (1.0 - _HB_BUBBLE_BAND), lb * (1.0 + _HB_BUBBLE_BAND)
+    w = _clamp((hi - v_sg / v_m) / (hi - lo), 0.0, 1.0)
+    return w * w * (3.0 - 2.0 * w)
+
+
 def _hb_gradient_gas(s):
-    """Hagedorn-Brown gradient: polynomial holdup, Orkiszewski bubble flow, Serghides friction."""
+    """Modified Hagedorn-Brown gradient (Brill & Mukherjee 1999, s4.2.1).
+
+    Holdup from the 1965 charts, never below the no-slip holdup; HB two-phase Reynolds
+    number with Serghides friction and the Eq. 1 kinetic term. In Griffith bubble flow
+    (Orkiszewski 1967, App. C) holdup is Griffith's, friction is liquid-only on the
+    in-situ liquid velocity v_sL/H_L at the liquid Reynolds number, and there is no
+    kinetic term; the two are blended across the bubble boundary.
+    """
     ul = s['v_sl']
     ugas = s['v_sg']
     ift = s['sigma']
     rho_l = s['rho_l']
+    sign = -1.0 if s['injection'] else 1.0
+    sin_t = math.sin(s['theta'])
 
     nvl = _DG_VEL * ul * (rho_l / ift) ** 0.25
     nvg = _DG_VEL * ugas * (rho_l / ift) ** 0.25
@@ -1224,48 +1314,10 @@ def _hb_gradient_gas(s):
     if nl <= 0:
         nl = 1e-8
 
-    x1 = _log10(_clamp(nl, _HB_NL_MIN, _HB_NL_MAX)) + 3.0
-    cnl = 10.0 ** (_CNL_C0 + _CNL_C1 * x1 + _CNL_C2 * x1 * x1 +
-                   _CNL_C3 * x1 ** 3 + _CNL_C4 * x1 ** 4)
-
-    nvg_safe = max(nvg, 1e-10)
-    f1 = nvl * s['p_avg'] ** 0.1 * cnl / (nvg_safe ** _F1_VG_EXP * _F1_P_ATM ** 0.1 * nd)
-
-    lf1 = min(_log10(f1) + 6.0, _HB_LF1_MAX)
-    ylonsi = (_YL_C0 + _YL_C1 * lf1 + _YL_C2 * lf1 ** 2 +
-              _YL_C3 * lf1 ** 3 + _YL_C4 * lf1 ** 4)
-    ylonsi = max(ylonsi, 0.0)
-
-    f2 = nvg * nl ** _F2_VISC_EXP / nd ** _F2_DIAM_EXP
-    f2 = _clamp(f2, _SC_F2_CLAMP, _HB_F2_MAX)
-
-    si = (_SC_C0 + _SC_C1 * f2 + _SC_C2 * f2 * f2 +
-          _SC_C3 * f2 ** 3 + _SC_C4 * f2 ** 4)
-    if f2 <= _SC_F2_FLOOR:
-        si = 1.0
-
-    yl = _clamp(si * ylonsi, 0.0, 1.0)
-
     # Modified HB (Brill & Mukherjee 1999, s4.2.1): holdup is never below the
     # no-slip holdup. The former mass-fraction floor x*rho_g/(rho_g+rho_l) is
     # always below lambda_l and let HB holdup fall to zero in wet-gas flow.
-    yl = max(yl, s['lambda_l'])
-
-    # Orkiszewski bubble flow correction
-    vm = ugas + ul
-    vs = _ORK_VS
-    lb = _ORK_LB_A + _ORK_LB_B * vm * vm / s['diam_ft']
-    if lb < _ORK_LB_MIN:
-        lb = _ORK_LB_MIN
-    regime = _REGIME_HB
-    if vm > 0:
-        b_ratio = ugas / vm
-        if b_ratio < lb:
-            disc = (1.0 + vm / vs) ** 2 - 4.0 * ugas / vs
-            if disc >= 0:
-                yl = 1.0 - 0.5 * (1.0 + vm / vs - math.sqrt(disc))
-                yl = _clamp(yl, 0.0, 1.0)
-                regime = _REGIME_HB_BUBBLE
+    yl = max(_hb_chart_holdup(nvl, nvg, nd, nl, s['p_avg']), s['lambda_l'])
 
     # Reynolds and friction (mass-flow basis)
     mflow_pd = (s['mflow_l'] + s['mflow_g']) * _SEC_PER_DAY
@@ -1280,13 +1332,32 @@ def _hb_gradient_gas(s):
     rho_avg = yl * rho_l + (1.0 - yl) * s['rho_g']
 
     fric_term = f * mflow_pd ** 2 / _HB_FRIC_K / s['diam_ft'] ** 5 / rho_avg
+    vm = ugas + ul
     # Kinetic term of Hagedorn & Brown (1965) Eq. 1, rho_m d(v_m^2/2gc)/dh with the
     # holdup density of Eq. 2, in differential form: gas expansion
     # dv_m/dh = -(v_sg/p) dp/dh gives Ek = rho_m v_m v_sg/(gc p) (as Beggs & Brill 1973).
     ek = rho_avg * vm * ugas / (_GC * s['p_avg'] * _IN2_PER_FT2)
-    sign = -1.0 if s['injection'] else 1.0
-    return (rho_avg * math.sin(s['theta']) / _IN2_PER_FT2, sign * fric_term / _IN2_PER_FT2,
-            ek, yl, regime)
+    grav = rho_avg * sin_t / _IN2_PER_FT2
+    fric = sign * fric_term / _IN2_PER_FT2
+
+    w = _hb_bubble_weight(ugas, vm, s['diam_ft'])
+    disc = (1.0 + vm / _ORK_VS) ** 2 - 4.0 * ugas / _ORK_VS
+    if w <= 0.0 or disc < 0 or ul <= 0:
+        return grav, fric, ek, yl, _REGIME_HB
+
+    # Griffith bubble flow, Orkiszewski (1967) Eqs C-1 to C-3
+    yl_b = _clamp(1.0 - 0.5 * (1.0 + vm / _ORK_VS - math.sqrt(disc)), 1e-12, 1.0)
+    rho_b = yl_b * rho_l + (1.0 - yl_b) * s['rho_g']
+    v_l = ul / yl_b
+    n_re_l = rho_l * v_l * s['diam_ft'] / (s['mu_l'] * _CP_TO_LBFTS)
+    f_b = _serghides_fanning(n_re_l, eond)
+    fric_b = sign * 2.0 * f_b * rho_l * v_l * v_l / (_GC * s['diam_ft']) / _IN2_PER_FT2
+
+    yl_out = w * yl_b + (1.0 - w) * yl
+    regime = _REGIME_HB_BUBBLE if w >= 0.5 else _REGIME_HB
+    return (w * rho_b * sin_t / _IN2_PER_FT2 + (1.0 - w) * grav,
+            w * fric_b + (1.0 - w) * fric,
+            (1.0 - w) * ek, yl_out, regime)
 
 
 @rust_accelerated('hb_fbhp_gas_rust')
@@ -1867,14 +1938,18 @@ def _gray_gradient_gas(s):
                                         s['v_sl'], s['v_sg'])
     eps_d = min(eps_eff / s['diam_ft'], _GRAY_EPS_D_MAX)
 
-    mu_ns = s['mu_l'] * s['lambda_l'] + s['mu_g'] * (1.0 - s['lambda_l'])
-    mu_ns_lbfts = mu_ns * _CP_TO_LBFTS
-    n_re = (s['rho_ns'] * s['v_m'] * s['diam_ft'] / mu_ns_lbfts
-            if mu_ns_lbfts > 0 else 0.0)
-
+    # Gray (1974, API RP 14B) takes friction in the fully rough regime on the
+    # effective roughness, independent of Reynolds number (public restatements:
+    # Moody/Chen at Re 1e7, within 1.6% of the rough limit for eps/D >= 1e-4).
+    # Gas-free liquid is outside the correlation: Serghides at the actual Re there.
     if eps_d > _DR_EPS_D_MIN:
         f_moody = 4.0 * _duns_ros_rough_fanning(eps_d)
+    elif s['v_sg'] >= _GRAY_SP_LIQ_FRAC * s['v_m']:   # same liquid-only test as ke
+        f_moody = 4.0 * _rough_fanning(eps_d)
     else:
+        mu_l_lbfts = s['mu_l'] * _CP_TO_LBFTS
+        n_re = (s['rho_ns'] * s['v_m'] * s['diam_ft'] / mu_l_lbfts
+                if mu_l_lbfts > 0 else 0.0)
         f_moody = 4.0 * _serghides_fanning(n_re, eps_d)
 
     gm = s['mflow_total'] / s['area']
@@ -2704,6 +2779,15 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             ipr: IPR inflow curve dict
             converged: True if VLP/IPR intersection was found; False if bisection failed
                 and result is a fallback (rate=0, bhp=pr).
+            stable: True when the operating point is a stable natural-flow point (the
+                VLP rises faster with rate than the IPR, d(VLP - IPR)/dq > 0), False
+                when it is not, None when no point was found or for injection.
+            crossings: Every VLP/IPR intersection found in the pwf scan, highest rate
+                first, each a dict with 'rate', 'bhp' and 'stable' (same units as
+                rate and bhp). A second, lower-rate crossing is the unstable point
+                below which the well loads up and dies (Economides et al. 2013,
+                Petroleum Production Systems, 2nd ed.; Brown 1984, Technology of
+                Artificial Lift Methods Vol. 4).
     """
     validate_choice(well_type, ('gas', 'oil'), 'well_type')
     f = _prepare_flow_inputs(
@@ -2727,7 +2811,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     aof = max(ipr['rate'])
     if aof <= 0:
         result = {'rate': 0.0, 'bhp': pr, 'vlp': {'rate': [], 'rates': [], 'bhp': []},
-                  'ipr': ipr, 'converged': False}
+                  'ipr': ipr, 'converged': False, 'stable': None, 'crossings': []}
         if metric:
             result['bhp'] = pr * PSI_TO_BAR
             result['ipr'] = _convert_ipr_to_metric(ipr, well_type)
@@ -2781,25 +2865,15 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     with _collect_critical():   # scan and trial points are not the operating point
         scan_errs = [_scan_err(pw, q) for pw, q in scan]
 
-    brackets = [
-        (scan[i][0], scan[i + 1][0])
-        for i in range(len(scan) - 1)
-        if scan_errs[i] * scan_errs[i + 1] < 0
-    ]
+    # err = VLP(q(pwf)) - pwf. Rate falls as pwf rises, so a + to - change with
+    # rising pwf is d(VLP - IPR)/dq > 0: the stable crossing. Lowest pwf first.
+    crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, injection)
 
-    if brackets:
-        lo, hi = brackets[0]
-        try:
-            # The bracket stop resolves a crossing at a VLP step (a regime switch can
-            # jump BHP by ~1 psi, far above the residual tolerance)
-            with _collect_critical():
-                op_pwf = bisect_solve(None, _err, lo, hi, 1e-4, xtol=1e-5)
-            op_rate = _ipr_rate(op_pwf)
-        except (RuntimeError, ValueError):
-            op_rate = 0.0
-            converged = False
+    # The operating point is the crossing at the lowest pwf (highest rate)
+    if crossings and crossings[0][2] == 0:
+        op_rate, op_stable = crossings[0][0], crossings[0][1]
     else:
-        op_rate = 0.0
+        op_rate, op_stable = 0.0, None
         converged = False
 
     # Calculate operating BHP
@@ -2807,6 +2881,9 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
         op_bhp = _vlp_bhp(op_rate)
     else:
         op_bhp = pr
+    with _collect_critical():   # only the operating point reports critical flow
+        cross_out = [{'rate': q, 'bhp': (op_bhp if k == 0 and converged else _vlp_bhp(q)),
+                      'stable': st} for q, st, k in crossings if q > 0]
 
     # VLP curve for output (Mscf/d for gas, STB/d for oil)
     vlp_max = max_rate_search
@@ -2830,10 +2907,46 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             op_rate_out = op_rate_out * STB_TO_SM3  # STB/d -> sm3/d
         vlp = _convert_vlp_to_metric(vlp, well_type)
         ipr = _convert_ipr_to_metric(ipr, well_type)
+        cross_out = _convert_crossings_to_metric(cross_out, well_type)
 
     return NodalResult({'rate': op_rate_out, 'bhp': op_bhp,
                         'vlp': vlp, 'ipr': ipr,
-                        'converged': converged})
+                        'converged': converged, 'stable': op_stable,
+                        'crossings': cross_out})
+
+
+def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, injection):
+    """Every VLP/IPR crossing in a pwf scan, highest rate first.
+
+    scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. A
+    residual going + to - with rising pwf means d(VLP - IPR)/dq > 0 at the crossing,
+    the stable case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket
+    index) tuples; stable is None for injectors, where the natural-flow test does not
+    apply.
+    """
+    brackets = [
+        (scan[i][0], scan[i + 1][0], bool(scan_errs[i] > 0))
+        for i in range(len(scan) - 1)
+        if scan_errs[i] * scan_errs[i + 1] < 0
+    ]
+    crossings = []
+    for k, (lo, hi, stable_b) in enumerate(brackets):
+        try:
+            # The bracket stop resolves a crossing at a VLP step (a regime switch can
+            # jump BHP by ~1 psi, far above the residual tolerance)
+            with _collect_critical():
+                pwf_x = bisect_solve(None, err_fn, lo, hi, 1e-4, xtol=1e-5)
+            crossings.append((float(ipr_rate(pwf_x)), None if injection else stable_b, k))
+        except (RuntimeError, ValueError):
+            continue
+    return crossings
+
+
+def _convert_crossings_to_metric(crossings, well_type):
+    """Convert operating_point crossings from oilfield to metric units."""
+    q_conv = MSCF_TO_SM3 if well_type == 'gas' else STB_TO_SM3
+    return [{'rate': c['rate'] * q_conv, 'bhp': c['bhp'] * PSI_TO_BAR,
+             'stable': c['stable']} for c in crossings]
 
 
 def _convert_vlp_to_metric(vlp, well_type):

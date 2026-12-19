@@ -41,6 +41,12 @@ pub fn churchill_fanning(re: f64, eps_d: f64) -> f64 {
     f_darcy / 4.0
 }
 
+/// Fully rough (Re-independent) Fanning friction factor: Colebrook (1939) limit at
+/// infinite Re, Darcy f = 1/(-2 log10(eps_d/3.7))^2 (Python _rough_fanning, nodal.py).
+pub fn rough_fanning(eps_d: f64) -> f64 {
+    0.25 / (2.0 * log10_safe(eps_d / 3.7)).powi(2)
+}
+
 /// Duns and Ros (1963) large-roughness Fanning friction factor, used above
 /// eps/d 0.05 (Python _duns_ros_rough_fanning, nodal.py).
 pub fn duns_ros_rough_fanning(eps_d: f64) -> f64 {
