@@ -219,8 +219,9 @@ def _identifiability(residuals, idx, x, resid):
 
 def _pi_scale(tests, bhp_meas, reservoir, well_type, ipr_kwargs, metric):
     """Least-squares multiplier s on the inflow rate: q_meas ~ s q_ipr(bhp_meas).
-    Exact for rates proportional to the productivity index (Darcy, Vogel, gas
-    without non-Darcy flow)."""
+    Exact for rates proportional to the productivity index (Darcy, Vogel, Wiggins,
+    gas without non-Darcy flow). A test that gives its own wc is evaluated at that
+    water cut (water_ipr='fixed'), since it was measured at the test BHP."""
     key = _RATE_KEYS[well_type]
     q_meas, q_ipr = [], []
     for i, (t, bhp) in enumerate(zip(tests, bhp_meas)):
@@ -229,6 +230,8 @@ def _pi_scale(tests, bhp_meas, reservoir, well_type, ipr_kwargs, metric):
         kw = dict(ipr_kwargs)
         if well_type == 'oil' and 'wc' in t:
             kw['wc'] = t['wc']
+            # a measured water cut belongs to the measured BHP, not to small drawdown
+            kw['water_ipr'] = 'fixed'
         q_meas.append(t[key])
         q_ipr.append(ipr_curve(reservoir, well_type=well_type, n_points=2, min_pwf=bhp,
                                metric=metric, **kw)['rate'][0])

@@ -395,6 +395,14 @@ _DIETZ_CORR = 0.75              # Dietz shape factor correction
 _VOGEL_AOF_DENOM = 1.8          # Vogel AOF denominator
 _VOGEL_LIN = 0.2                # Vogel linear coefficient
 _VOGEL_QUAD = 0.8               # Vogel quadratic coefficient
+_WATER_IPR_MODELS = ('wiggins', 'fixed')
+# Wiggins (1994) generalized water IPR for three-phase flow, SPE Res Eng 9(3) 181,
+# Eq. 2: q_w/q_w,max = 1 - 0.72 (pwf/pr) - 0.28 (pwf/pr)^2. Its slope at pwf = pr is
+# 0.72 + 2(0.28) = 1.28, so joined to a linear water PI above Pb, q_w,max = J_w Pb/1.28
+# (the construction that gives Vogel's 1.8).
+_WIGGINS_W_AOF_DENOM = 1.28
+_WIGGINS_W_LIN = 0.72
+_WIGGINS_W_QUAD = 0.28
 
 
 def _log10(x):
@@ -2634,12 +2642,30 @@ def outflow_curve(thp: float, completion: 'Completion', vlpmethod: str = 'WG',
 #  Public API: ipr_curve
 # ============================================================================
 
-def _oil_ipr_rates(pwf_list, pr, degf, k, h, re, rw, S, oil_pvt, bo, uo, wc):
-    """Oil-well inflow (STB/d, oilfield) at each pwf, as total liquid at wc.
+def _saturated_ipr(j_pi, pr, pb, pwf, denom, lin, quad):
+    """Linear inflow J (pr - pwf) above pb joined, with continuous slope, to the
+    normalised curve 1 - lin x - quad x^2 (x = pwf/pb) below it (Vogel 1968 for oil,
+    Wiggins 1994 for water). A reservoir at or below pb uses the curve throughout."""
+    if pr > pb:
+        q = j_pi * (pr - max(pwf, pb))
+        if pwf < pb:
+            x = pwf / pb
+            q += j_pi * pb / denom * (1.0 - lin * x - quad * x * x)
+        return q
+    x = pwf / pr
+    return j_pi * pr / denom * (1.0 - lin * x - quad * x * x)
 
-    Darcy above Pb and Vogel below it when oil_pvt gives a bubble point, simple
-    Darcy otherwise. The oil inflow is divided by (1 - wc) so the rate is total
-    liquid at the stated water cut, the quantity fbhp takes as qt_stbpd.
+
+def _oil_ipr_rates(pwf_list, pr, degf, k, h, re, rw, S, oil_pvt, bo, uo, wc,
+                   water_ipr='wiggins'):
+    """Oil-well inflow (STB/d, oilfield) at each pwf: (total liquid, local water cut).
+
+    Oil: Darcy above Pb and Vogel below it when oil_pvt gives a bubble point, simple
+    Darcy otherwise. Water: its productivity is wc/(1 - wc) times the oil's, so wc is
+    the water cut at small drawdown. 'wiggins' gives water the Wiggins (1994) curve
+    below Pb (water holds its mobility better than oil once gas is free, so the water
+    cut rises with drawdown); 'fixed' keeps the water cut at wc at every pwf (water
+    shares the oil curve). Both are the same above Pb and without a bubble point.
     """
     if oil_pvt is not None:
         pb = oil_pvt.pb
@@ -2647,32 +2673,31 @@ def _oil_ipr_rates(pwf_list, pr, degf, k, h, re, rw, S, oil_pvt, bo, uo, wc):
         bo_pr = oil_pvt.bo(pr, degf, rs=rs_pr)
         uo_pr = oil_pvt.viscosity(pr, degf, rs=rs_pr)
     else:
-        pb = 1e6  # No bubble point specified - all Darcy
+        pb = 0.0  # No bubble point specified - all Darcy
         bo_pr = bo
         uo_pr = uo
 
     J = _DARCY_K * k * h / (uo_pr * bo_pr * (np.log(re / rw) + S - _DIETZ_CORR))
-
-    rates = []
+    wor = wc / (1.0 - wc)
+    rates, wcs = [], []
     for pwf in pwf_list:
-        if oil_pvt is not None and pr > pb:
-            # Undersaturated: Darcy from Pr to Pb, Vogel below Pb
-            q = J * (pr - max(pwf, pb))
-            if pwf < pb:
-                qsat_max = J * pb / _VOGEL_AOF_DENOM
-                q += qsat_max * (1 - _VOGEL_LIN * (pwf / pb) - _VOGEL_QUAD * (pwf / pb) ** 2)
-        elif oil_pvt is not None:
-            # Saturated: Vogel
-            qsat_max = J * pr / _VOGEL_AOF_DENOM
-            q = qsat_max * (1 - _VOGEL_LIN * (pwf / pr) - _VOGEL_QUAD * (pwf / pr) ** 2)
+        qo = _saturated_ipr(J, pr, pb, pwf, _VOGEL_AOF_DENOM, _VOGEL_LIN, _VOGEL_QUAD)
+        if water_ipr == 'wiggins':
+            qw = _saturated_ipr(J * wor, pr, pb, pwf, _WIGGINS_W_AOF_DENOM,
+                                _WIGGINS_W_LIN, _WIGGINS_W_QUAD)
         else:
-            q = J * (pr - pwf)   # Simple Darcy (no Pb info)
-        rates.append(q / (1.0 - wc))
-    return rates
+            qw = qo * wor
+        q = qo + qw
+        rates.append(q)
+        wcs.append(qw / q if q > 0 else wc)
+    return rates, wcs
 
 
-def _ipr_rates(reservoir, well_type, pwf_list, gas_pvt, oil_pvt, wc, bo, uo, gsg):
-    """Inflow rate (Mscf/d gas, STB/d oil and water; oilfield) at each pwf (psia)."""
+def _ipr_rates(reservoir, well_type, pwf_list, gas_pvt, oil_pvt, wc, bo, uo, gsg,
+               water_ipr='wiggins'):
+    """Inflow at each pwf (psia): (rates, water cuts). Rates are Mscf/d gas, STB/d
+    oil (total liquid) and water, oilfield; water cuts are per pwf for oil wells and
+    None otherwise."""
     r = reservoir
     if well_type == 'gas':
         sg = gas_pvt.sg if gas_pvt else gsg
@@ -2683,13 +2708,13 @@ def _ipr_rates(reservoir, well_type, pwf_list, gas_pvt, oil_pvt, wc, bo, uo, gsg
                     k=r.k, h=r.h, pr=r.pr, pwf=pwf, r_w=r.rw, r_ext=r.re,
                     degf=r.degf, S=r.S, D=r.D, sg=sg,
                     co2=co2, h2s=h2s, n2=n2, h2=h2_frac, he=he_frac, ag=ag))
-                for pwf in pwf_list]
+                for pwf in pwf_list], None
     if well_type == 'oil':
         return _oil_ipr_rates(pwf_list, r.pr, r.degf, r.k, r.h, r.re, r.rw, r.S,
-                              oil_pvt, bo, uo, wc)
+                              oil_pvt, bo, uo, wc, water_ipr)
     # Water injectivity
     J = _DARCY_K * r.k * r.h / (uo * bo * (np.log(r.re / r.rw) + r.S - _DIETZ_CORR))
-    return [J * (r.pr - pwf) for pwf in pwf_list]
+    return [J * (r.pr - pwf) for pwf in pwf_list], None
 
 
 def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
@@ -2697,8 +2722,8 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
               n_points: int = 20, min_pwf: Optional[float] = None,
               wc: float = 0, wsg: float = 1.07, bo: float = 1.2,
               uo: float = 1.0, gsg: float = 0.65,
-              metric: bool = False) -> 'NodalResult':
-    """ Returns IPR curve as dict {'pwf': [...], 'rate': [...]}.
+              metric: bool = False, water_ipr: str = 'wiggins') -> 'NodalResult':
+    """ Returns IPR curve as dict {'pwf': [...], 'rate': [...]}, plus 'wc' for oil wells.
 
         reservoir: Reservoir object (constructed with matching metric flag)
         well_type: 'gas', 'oil', or 'water'
@@ -2706,9 +2731,14 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
         oil_pvt: OilPVT object (optional for oil wells)
         n_points: Number of pressure points
         min_pwf: Minimum flowing BHP (psia | barsa). Defaults to 14.7 psia (1.01325 barsa)
-        wc: Water cut (fraction 0-1). For oil wells: the oil inflow (Darcy / Vogel)
-            is divided by (1 - wc) so 'rate' is total liquid at that water cut, the
-            same quantity fbhp/operating_point take as qt_stbpd. Must be < 1
+        wc: Water cut (fraction 0-1) at small drawdown. For oil wells 'rate' is total
+            liquid, the quantity fbhp/operating_point take as qt_stbpd: the oil inflow
+            (Darcy above Pb, Vogel below) plus water with wc/(1 - wc) times the oil
+            productivity. Must be < 1
+        water_ipr: Water inflow below Pb for oil wells with oil_pvt. 'wiggins' (default):
+            the Wiggins (1994) three-phase water IPR, so the water cut rises with
+            drawdown below Pb (returned per point as 'wc'). 'fixed': water cut wc at
+            every pwf (the behaviour before 3.10.4). Same above Pb and without oil_pvt
         wsg: Water specific gravity (accepted for signature compatibility; not used
             by the IPR)
         bo: Oil FVF (rb/stb | rm3/sm3). Used for oil/water wells if oil_pvt not provided
@@ -2717,6 +2747,7 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
         metric: If True, inputs/outputs in Eclipse METRIC units. Default False.
     """
     validate_choice(well_type, ('gas', 'oil', 'water'), 'well_type')
+    validate_choice(water_ipr, _WATER_IPR_MODELS, 'water_ipr')
     if well_type == 'oil' and not 0.0 <= wc < 1.0:
         raise ValueError(f"wc must be in [0, 1) for oil wells, got {wc} "
                          "(use well_type='water' for a water-only inflow)")
@@ -2727,7 +2758,8 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
 
     # Reservoir stores oilfield units internally (converted in constructor)
     pwf_list = list(np.linspace(min_pwf, reservoir.pr, n_points))
-    rate_list = _ipr_rates(reservoir, well_type, pwf_list, gas_pvt, oil_pvt, wc, bo, uo, gsg)
+    rate_list, wc_list = _ipr_rates(reservoir, well_type, pwf_list, gas_pvt, oil_pvt, wc, bo,
+                                    uo, gsg, water_ipr)
 
     # Convert outputs to metric if requested
     if metric:
@@ -2737,7 +2769,10 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
         elif well_type in ('oil', 'water'):
             rate_list = [r * STB_TO_SM3 for r in rate_list]  # STB/d -> sm3/d
 
-    return NodalResult({'pwf': pwf_list, 'rate': rate_list})
+    out = {'pwf': pwf_list, 'rate': rate_list}
+    if wc_list is not None:
+        out['wc'] = wc_list
+    return NodalResult(out)
 
 
 # ============================================================================
@@ -2755,7 +2790,8 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
                     bo: float = 1.2, uo: float = 1.0,
                     n_points: int = 25,
                     metric: bool = False,
-                    gravity_mult: float = 1.0, friction_mult: float = 1.0) -> 'NodalResult':
+                    gravity_mult: float = 1.0, friction_mult: float = 1.0,
+                    water_ipr: str = 'wiggins') -> 'NodalResult':
     """ Returns operating point as dict with 'rate', 'bhp', 'vlp', 'ipr', 'converged'.
 
         Finds intersection of VLP outflow curve and IPR inflow curve via bisection.
@@ -2769,6 +2805,11 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             outflow_curve calls. Defaults to False.
         gravity_mult, friction_mult: Multipliers on the elevation and friction gradients,
             passed to fbhp. Default 1.0
+        wc, water_ipr: Oil wells. wc is the water cut at small drawdown; with the
+            default water_ipr='wiggins' the inflow water cut rises with drawdown below
+            Pb (see ipr_curve), and the VLP at each trial point uses the inflow's water
+            cut there, so the returned 'vlp' curve follows the inflow's water cut rate
+            by rate. water_ipr='fixed' holds wc at every pwf (fixed-wc VLP and IPR)
         Other parameters: Same as fbhp() and ipr_curve()
         metric: If True, inputs/outputs in Eclipse METRIC units. Default False.
 
@@ -2779,6 +2820,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             ipr: IPR inflow curve dict
             converged: True if VLP/IPR intersection was found; False if bisection failed
                 and result is a fallback (rate=0, bhp=pr).
+            wc: Oil wells only, the water cut at the operating point.
             stable: True when the operating point is a stable natural-flow point (the
                 VLP rises faster with rate than the IPR, d(VLP - IPR)/dq > 0), False
                 when it is not, None when no point was found or for injection.
@@ -2805,7 +2847,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     ipr = ipr_curve(reservoir=reservoir, well_type=well_type,
                     gas_pvt=gas_pvt, oil_pvt=oil_pvt,
                     n_points=n_points, wc=wc, wsg=wsg,
-                    bo=bo, uo=uo, gsg=f.gsg)
+                    bo=bo, uo=uo, gsg=f.gsg, water_ipr=water_ipr)
 
     # Find AOF (maximum rate at minimum pwf)
     aof = max(ipr['rate'])
@@ -2818,7 +2860,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
         return NodalResult(result)
 
     # VLP BHP at a rate (Mscf/d for gas, STB/d for oil; IPR and VLP share units)
-    def _vlp_bhp(rate):
+    def _vlp_bhp(rate, wc_loc=wc):
         if well_type == 'gas':
             return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
                         well_type='gas', qg_mscfd=rate, cgr=f.cgr,
@@ -2826,21 +2868,29 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
                         wsg=wsg, injection=injection, gsg=f.gsg, gas_pvt=gas_pvt,
                         gravity_mult=gravity_mult, friction_mult=friction_mult)
         return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                    well_type='oil', qt_stbpd=rate, gor=f.gor, wc=wc,
+                    well_type='oil', qt_stbpd=rate, gor=f.gor, wc=wc_loc,
                     wsg=wsg, injection=injection, gsg=f.gsg, pb=f.pb, rsb=f.rsb, sgsp=f.sgsp,
                     api=f.api, oil_pvt=oil_pvt,
                     gravity_mult=gravity_mult, friction_mult=friction_mult)
 
-    def _ipr_rate(pwf):
-        return _ipr_rates(reservoir, well_type, [pwf], gas_pvt, oil_pvt, wc, bo, uo, f.gsg)[0]
+    def _ipr_points(pwfs):
+        rates, wcs = _ipr_rates(reservoir, well_type, pwfs, gas_pvt, oil_pvt, wc, bo, uo,
+                                f.gsg, water_ipr)
+        return rates, (wcs if wcs is not None else [wc] * len(rates))
 
-    # Solve on pwf: the inflow rate is evaluated directly at each trial pwf, so the
-    # residual VLP_BHP(q_IPR(pwf)) - pwf carries no interpolation error.
+    def _ipr_rate(pwf):
+        return _ipr_points([pwf])[0][0]
+
+    def _vlp_at_pwf(pwf):
+        rates, wcs = _ipr_points([pwf])
+        return _vlp_bhp(rates[0], wcs[0])
+
+    # Solve on pwf: the inflow rate (and water cut) is evaluated directly at each trial
+    # pwf, so the residual VLP_BHP(q_IPR(pwf)) - pwf carries no interpolation error.
     def _err(_args, pwf):
-        rate = _ipr_rate(pwf)
-        if rate <= 0:
+        if _ipr_rate(pwf) <= 0:
             return -1.0  # At zero rate, VLP BHP < IPR BHP (Pr)
-        return _vlp_bhp(rate) - pwf
+        return _vlp_at_pwf(pwf) - pwf
 
     # VLP curves for oil wells can be non-monotonic at very low rates (spurious
     # near-shut-in high BHP from holdup correlations), so a naive bisect over the
@@ -2851,19 +2901,19 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
 
     converged = True
     scan_pwfs = list(np.linspace(14.7, pr, max(n_points, 25)))[:-1]
-    scan_rates = _ipr_rates(reservoir, well_type, scan_pwfs, gas_pvt, oil_pvt, wc, bo, uo, f.gsg)
-    scan = [(pw, q) for pw, q in zip(scan_pwfs, scan_rates) if q >= min_rate]
+    scan_rates, scan_wcs = _ipr_points(scan_pwfs)
+    scan = [(pw, q, w) for pw, q, w in zip(scan_pwfs, scan_rates, scan_wcs) if q >= min_rate]
 
-    def _scan_err(pw, q):
+    def _scan_err(pw, q, w):
         try:
-            return _vlp_bhp(q) - pw
+            return _vlp_bhp(q, w) - pw
         except RuntimeError as exc:   # injector choked or diverged: no VLP point
             if not _is_infeasible_march(exc):
                 raise
             return float('nan')       # nan never forms a sign-change bracket
 
     with _collect_critical():   # scan and trial points are not the operating point
-        scan_errs = [_scan_err(pw, q) for pw, q in scan]
+        scan_errs = [_scan_err(pw, q, w) for pw, q, w in scan]
 
     # err = VLP(q(pwf)) - pwf. Rate falls as pwf rises, so a + to - change with
     # rising pwf is d(VLP - IPR)/dq > 0: the stable crossing. Lowest pwf first.
@@ -2871,48 +2921,49 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
 
     # The operating point is the crossing at the lowest pwf (highest rate)
     if crossings and crossings[0][2] == 0:
-        op_rate, op_stable = crossings[0][0], crossings[0][1]
+        op_rate, op_stable, op_pwf = crossings[0][0], crossings[0][1], crossings[0][3]
     else:
-        op_rate, op_stable = 0.0, None
+        op_rate, op_stable, op_pwf = 0.0, None, pr
         converged = False
 
     # Calculate operating BHP
-    if op_rate > 0:
-        op_bhp = _vlp_bhp(op_rate)
-    else:
-        op_bhp = pr
+    op_bhp = _vlp_at_pwf(op_pwf) if op_rate > 0 else pr
     with _collect_critical():   # only the operating point reports critical flow
-        cross_out = [{'rate': q, 'bhp': (op_bhp if k == 0 and converged else _vlp_bhp(q)),
-                      'stable': st} for q, st, k in crossings if q > 0]
+        cross_out = [{'rate': q, 'bhp': (op_bhp if k == 0 and converged else _vlp_at_pwf(pw)),
+                      'stable': st} for q, st, k, pw in crossings if q > 0]
 
     # VLP curve for output (Mscf/d for gas, STB/d for oil)
     vlp_max = max_rate_search
     vlp_min = 100.0 if well_type == 'gas' else 1.0
     vlp_rates = list(np.linspace(vlp_min, vlp_max, n_points))
-    vlp = outflow_curve(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                        well_type=well_type, rates=vlp_rates,
-                        cgr=f.cgr, qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api,
-                        pr=pr, gor=f.gor, wc=wc, wsg=wsg, injection=injection, gsg=f.gsg,
-                        pb=f.pb, rsb=f.rsb, sgsp=f.sgsp, oil_pvt=oil_pvt, gas_pvt=gas_pvt,
-                        gravity_mult=gravity_mult, friction_mult=friction_mult)
+    # Oil: each VLP point at the inflow's water cut at that rate (varies with drawdown
+    # under the Wiggins water IPR; constant otherwise). Gas: the plain outflow curve.
+    if well_type == 'oil':
+        vlp = _vlp_along_inflow_wc(vlp_rates, _ipr_points, pr, _vlp_bhp)
+    else:
+        vlp = outflow_curve(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
+                            well_type=well_type, rates=vlp_rates,
+                            cgr=f.cgr, qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api,
+                            pr=pr, wsg=wsg, injection=injection, gsg=f.gsg,
+                            gas_pvt=gas_pvt, gravity_mult=gravity_mult,
+                            friction_mult=friction_mult)
 
-    op_rate_out = op_rate
-
-    # Convert outputs to metric
+    out = {'rate': op_rate, 'bhp': op_bhp, 'vlp': vlp, 'ipr': ipr,
+           'converged': converged, 'stable': op_stable, 'crossings': cross_out}
+    if well_type == 'oil':
+        out['wc'] = _ipr_points([op_pwf])[1][0]
     if metric:
-        op_bhp = op_bhp * PSI_TO_BAR
-        if well_type == 'gas':
-            op_rate_out = op_rate_out * MSCF_TO_SM3  # Mscf/d -> sm3/d
-        else:
-            op_rate_out = op_rate_out * STB_TO_SM3  # STB/d -> sm3/d
-        vlp = _convert_vlp_to_metric(vlp, well_type)
-        ipr = _convert_ipr_to_metric(ipr, well_type)
-        cross_out = _convert_crossings_to_metric(cross_out, well_type)
+        _operating_point_to_metric(out, well_type)
+    return NodalResult(out)
 
-    return NodalResult({'rate': op_rate_out, 'bhp': op_bhp,
-                        'vlp': vlp, 'ipr': ipr,
-                        'converged': converged, 'stable': op_stable,
-                        'crossings': cross_out})
+
+def _operating_point_to_metric(out, well_type):
+    """Convert an operating_point result dict from oilfield to metric units, in place."""
+    out['bhp'] = out['bhp'] * PSI_TO_BAR
+    out['rate'] = out['rate'] * (MSCF_TO_SM3 if well_type == 'gas' else STB_TO_SM3)
+    out['vlp'] = _convert_vlp_to_metric(out['vlp'], well_type)
+    out['ipr'] = _convert_ipr_to_metric(out['ipr'], well_type)
+    out['crossings'] = _convert_crossings_to_metric(out['crossings'], well_type)
 
 
 def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, injection):
@@ -2921,8 +2972,8 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, injection):
     scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. A
     residual going + to - with rising pwf means d(VLP - IPR)/dq > 0 at the crossing,
     the stable case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket
-    index) tuples; stable is None for injectors, where the natural-flow test does not
-    apply.
+    index, pwf) tuples; stable is None for injectors, where the natural-flow test does
+    not apply.
     """
     brackets = [
         (scan[i][0], scan[i + 1][0], bool(scan_errs[i] > 0))
@@ -2936,10 +2987,32 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, injection):
             # jump BHP by ~1 psi, far above the residual tolerance)
             with _collect_critical():
                 pwf_x = bisect_solve(None, err_fn, lo, hi, 1e-4, xtol=1e-5)
-            crossings.append((float(ipr_rate(pwf_x)), None if injection else stable_b, k))
+            crossings.append((float(ipr_rate(pwf_x)), None if injection else stable_b, k,
+                              float(pwf_x)))
         except (RuntimeError, ValueError):
             continue
     return crossings
+
+
+def _vlp_along_inflow_wc(rates, ipr_points, pr, vlp_bhp):
+    """VLP BHP (psia) at each oil rate, at the water cut the inflow has at that rate
+    (water cut varies with drawdown under the Wiggins water IPR). The water cut is
+    interpolated in rate on a 200-point inflow table."""
+    pwfs = list(np.linspace(14.7, pr, 200))
+    q_tab, wc_tab = ipr_points(pwfs)
+    if max(wc_tab) - min(wc_tab) < 1e-15:   # fixed water cut: no interpolation
+        q_tab, wc_tab = [0.0, 1.0], [wc_tab[0]] * 2
+    order = np.argsort(q_tab)
+    q_s, wc_s = np.asarray(q_tab)[order], np.asarray(wc_tab)[order]
+    with _collect_critical() as sink:
+        bhps = [vlp_bhp(q, float(np.interp(q, q_s, wc_s))) for q in rates]
+    if sink:
+        warnings.warn(
+            f"{len(sink)} of {len(rates)} outflow_curve rates reach critical (sonic) flow, "
+            "Ek >= 1: THP is below the critical exit pressure there, so those BHPs are "
+            "approximate (the acceleration term is capped)", RuntimeWarning, stacklevel=3)
+    rates_out = list(rates)
+    return {'rate': rates_out, 'rates': rates_out, 'bhp': bhps}
 
 
 def _convert_crossings_to_metric(crossings, well_type):

@@ -626,7 +626,7 @@ pyrestoolbox.nodal.outflow_curve
 
     outflow_curve(thp, completion, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, rates=None, n_points=20, max_rate=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, pr=0, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, metric=False, n_rates=None, gravity_mult=1.0, friction_mult=1.0) -> dict
 
-Returns VLP outflow curve as a dictionary with keys ``'rate'`` (also aliased as ``'rates'``) and ``'bhp'``. ``n_rates`` is a deprecated alias for ``n_points`` (takes precedence if both are given). Evaluates ``fbhp()`` at each rate point. Rates are Mscf/d for gas wells (sm3/d if metric=True), STB/d for oil wells (sm3/d if metric=True). BHP is in psia (barsa if metric=True).
+Returns VLP outflow curve as a dictionary with keys ``'rate'`` (also aliased as ``'rates'``) and ``'bhp'``. ``n_rates`` is a deprecated alias for ``n_points`` (takes precedence if both are given). Evaluates ``fbhp()`` at each rate point, at the one water cut ``wc`` you give (outflow only; ``ipr_curve``'s ``water_ipr`` does not enter). Rates are Mscf/d for gas wells (sm3/d if metric=True), STB/d for oil wells (sm3/d if metric=True). BHP is in psia (barsa if metric=True).
 
 .. list-table:: Inputs
    :widths: 10 15 40
@@ -694,13 +694,15 @@ pyrestoolbox.nodal.ipr_curve
 
 .. code-block:: python
 
-    ipr_curve(reservoir, well_type='gas', gas_pvt=None, oil_pvt=None, n_points=20, min_pwf=None, wc=0, wsg=1.07, bo=1.2, uo=1.0, gsg=0.65, metric=False) -> dict
+    ipr_curve(reservoir, well_type='gas', gas_pvt=None, oil_pvt=None, n_points=20, min_pwf=None, wc=0, wsg=1.07, bo=1.2, uo=1.0, gsg=0.65, metric=False, water_ipr='wiggins') -> dict
 
 Returns IPR (Inflow Performance Relationship) curve as a dictionary with keys ``'pwf'`` and ``'rate'``. Pressures are in psia (barsa if metric=True), rates in Mscf/d for gas (sm3/d if metric=True) or STB/d for oil (sm3/d if metric=True).
 
 For gas wells, uses pseudopressure deliverability via ``gas.gas_rate_radial()``. Returns rates in Mscf/d.
 
-For oil wells with OilPVT: uses Darcy above Pb, Vogel below Pb. Without OilPVT: simple Darcy. Returns rates in STB/d.
+For oil wells with OilPVT: oil uses Darcy above Pb and Vogel (1968) below Pb. Without OilPVT: simple Darcy. Returns total liquid rates in STB/d, the quantity ``fbhp`` takes as ``qt_stbpd``, with the water cut at each point in ``'wc'``.
+
+Water inflow: its productivity is ``wc/(1 - wc)`` times the oil's, so ``wc`` is the water cut at small drawdown. Above Pb water is linear and the water cut stays at ``wc``. Below Pb the default ``water_ipr='wiggins'`` gives water the Wiggins (1994) three-phase water IPR, q_w/q_w,max = 1 - 0.72 (pwf/Pb) - 0.28 (pwf/Pb)^2 (SPE Res Eng 9(3), 181-182, doi:10.2118/25458-PA), joined to the linear part with continuous slope (q_w,max = J_w Pb/1.28, as Vogel's 1.8 for oil). Free gas below Pb cuts oil mobility more than water's, so the water cut rises with drawdown. Wiggins' curves are regressions on simulated boundary-dominated, three-phase radial flow (average absolute error 6.2% for water); they do not describe coning or water drive. ``water_ipr='fixed'`` holds the water cut at ``wc`` at every pwf, which was the only behaviour before 3.10.4.
 
 .. note::
 
@@ -733,7 +735,7 @@ For oil wells with OilPVT: uses Darcy above Pb, Vogel below Pb. Without OilPVT: 
      - Minimum flowing BHP (psia, or barsa if metric=True). Defaults to 14.7 psia / 1.01325 barsa
    * - wc
      - float
-     - Water cut (fraction 0-1). For oil wells
+     - Water cut (fraction 0-1) at small drawdown. For oil wells
    * - wsg
      - float
      - Water specific gravity. Defaults to 1.07
@@ -749,6 +751,9 @@ For oil wells with OilPVT: uses Darcy above Pb, Vogel below Pb. Without OilPVT: 
    * - metric
      - bool
      - If True, interpret inputs and return output in Eclipse METRIC units. Defaults to False
+   * - water_ipr
+     - string
+     - Oil wells with OilPVT: water inflow below Pb. 'wiggins' (default, water cut rises with drawdown) or 'fixed' (water cut ``wc`` at every pwf). Same above Pb and without OilPVT
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -762,7 +767,10 @@ For oil wells with OilPVT: uses Darcy above Pb, Vogel below Pb. Without OilPVT: 
      - Flowing BHP values (psia, or barsa if metric=True)
    * - 'rate'
      - list
-     - Rate values (Mscf/d for gas, STB/d for oil; sm3/d if metric)
+     - Rate values (Mscf/d for gas, STB/d total liquid for oil; sm3/d if metric)
+   * - 'wc'
+     - list
+     - Oil wells only: the water cut at each pwf
 
 Examples:
 
@@ -781,7 +789,7 @@ pyrestoolbox.nodal.operating_point
 
 .. code-block:: python
 
-    operating_point(thp, completion, reservoir, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, bo=1.2, uo=1.0, n_points=25, metric=False, gravity_mult=1.0, friction_mult=1.0) -> dict
+    operating_point(thp, completion, reservoir, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, bo=1.2, uo=1.0, n_points=25, metric=False, gravity_mult=1.0, friction_mult=1.0, water_ipr='wiggins') -> dict
 
 Finds the operating point where VLP outflow curve intersects the IPR inflow curve via bisection.
 
@@ -813,6 +821,9 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
    * - metric
      - bool
      - If True, all inputs and outputs use Eclipse METRIC units. Defaults to False
+   * - water_ipr
+     - string
+     - Oil wells: water inflow model, as ``ipr_curve()``. With 'wiggins' (default) the VLP at each trial point uses the inflow's water cut there, so the operating point is self-consistent and the returned 'vlp' curve follows the inflow's water cut rate by rate. Use 'fixed' for the classic overlay of fixed-water-cut VLP and IPR curves, as in a water-cut sensitivity
    * - (other)
      -
      - Same parameters as ``fbhp()`` and ``ipr_curve()``
@@ -832,7 +843,7 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
      - Operating flowing BHP (psia, or barsa if metric=True)
    * - 'vlp'
      - dict
-     - VLP curve: {'rates': [...], 'bhp': [...]}
+     - VLP curve: {'rates': [...], 'bhp': [...]}. For oil wells each point is at the inflow's water cut at that rate
    * - 'ipr'
      - dict
      - IPR curve: {'pwf': [...], 'rate': [...]}
@@ -845,6 +856,9 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
    * - 'crossings'
      - list
      - Every VLP/IPR intersection found in the pwf scan, highest rate first, as dicts with 'rate', 'bhp' and 'stable'. A second, lower-rate crossing is the unstable point below which the well loads up and stops flowing (Economides et al. 2013, Petroleum Production Systems, 2nd ed.; Brown 1984, The Technology of Artificial Lift Methods, Vol. 4)
+   * - 'wc'
+     - float
+     - Oil wells only: the water cut at the operating point
 
 Examples:
 
@@ -869,10 +883,10 @@ Oil well operating point:
     >>> r = nodal.Reservoir(pr=3000, degf=180, k=50, h=30, re=1000, rw=0.35)
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> result = nodal.operating_point(thp=200, completion=c, reservoir=r, vlpmethod='HB', well_type='oil', oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
-    >>> round(result['rate'], 1)   # total liquid, STB/d (oil 1576.8 at 30% water cut)
-    2252.6
+    >>> round(result['rate'], 1)   # total liquid, STB/d (oil 1568.9 at 30.4% water cut)
+    2254.0
     >>> round(result['bhp'], 1)
-    2059.5
+    2064.9
 
 
 pyrestoolbox.nodal.vlp_calibrate

@@ -1118,8 +1118,8 @@ def test_doc_nodal_operating_point_oil():
     result = nodal.operating_point(thp=200, completion=c, reservoir=r,
                                     vlpmethod='HB', well_type='oil',
                                     oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
-    assert abs(round(result['rate'], 1) - 2252.6) < 1.0
-    assert abs(round(result['bhp'], 1) - 2059.5) < 1.0
+    assert abs(round(result['rate'], 1) - 2254.0) < 1.0
+    assert abs(round(result['bhp'], 1) - 2064.9) < 1.0
 
 
 def test_doc_nodal_wellsegment_vertical():

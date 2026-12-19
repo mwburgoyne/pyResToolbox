@@ -1205,6 +1205,63 @@ def test_hb_bubble_flow_liquid_only_friction():
     assert abs(f - 2.0 * ff * 55.0 * v_l ** 2 / (32.174 * 0.2) / 144.0) < 1e-12
     assert abs(g - (hl * 55.0 + (1 - hl) * 5.0) / 144.0) < 1e-12
 
+def _wiggins_case():
+    from pyrestoolbox import nodal, oil
+    r = nodal.Reservoir(pr=3000, degf=180, k=50, h=30, re=1000, rw=0.35)
+    return r, oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
+
+
+def test_ipr_water_wiggins_below_pb_fixed_above():
+    """Wiggins (1994) water inflow: identical to the fixed water cut above Pb; below
+    it water follows 1 - 0.72x - 0.28x^2 (x = pwf/Pb) joined with continuous slope, oil
+    keeps Vogel, and the water cut rises with drawdown (0.30 -> 0.357 at 14.7 psia)."""
+    import numpy as np
+    from pyrestoolbox import nodal
+    r, opvt = _wiggins_case()
+    pw = [14.7, 600.0, 1200.0, 2000.0, 2499.0, 2501.0, 2800.0]
+    wig = nodal.ipr_curve(r, well_type='oil', oil_pvt=opvt, wc=0.3, n_points=2, min_pwf=2800)
+    assert abs(wig['wc'][0] - 0.3) < 1e-12
+    from pyrestoolbox.nodal.nodal import _oil_ipr_rates
+    args = (r.pr, r.degf, r.k, r.h, r.re, r.rw, r.S, opvt, 1.2, 1.0, 0.3)
+    q_w, wc_w = _oil_ipr_rates(pw, *args, water_ipr='wiggins')
+    q_f, wc_f = _oil_ipr_rates(pw, *args, water_ipr='fixed')
+    q_w, wc_w, q_f = np.array(q_w), np.array(wc_w), np.array(q_f)
+    qo_w, qo_f = q_w * (1 - wc_w), q_f * 0.7
+    assert np.allclose(qo_w, qo_f, rtol=1e-12)                       # oil: Vogel either way
+    assert np.allclose(q_w[5:], q_f[5:], rtol=1e-12) and np.allclose(wc_w[5:], 0.3)
+    assert np.all(np.diff(wc_w[:5]) < 0) and abs(wc_w[0] - 0.357) < 1e-3
+    # water below Pb: the Wiggins shape on top of the linear part above Pb
+    qw = q_w * wc_w
+    jw_pb = (qw[5] - qw[6]) / (2800.0 - 2501.0) * 2500.0               # J_w Pb
+    qw_lin = qw[6] + jw_pb / 2500.0 * (2800.0 - 2500.0)               # water at Pb
+    for k in range(4):
+        x = pw[k] / 2500.0
+        assert abs(qw[k] - qw_lin - jw_pb / 1.28 * (1 - 0.72 * x - 0.28 * x * x)) < 1e-6 * qw[k]
+    # continuous slope through Pb
+    qa, wa = _oil_ipr_rates([2500 - 1e-3, 2500 + 1e-3], *args, water_ipr='wiggins')
+    qb, wb = _oil_ipr_rates([2500 - 2e-3, 2500 + 2e-3], *args, water_ipr='wiggins')
+    s_below = (qb[0] * wb[0] - qa[0] * wa[0]) / -1e-3
+    s_above = (qa[1] * wa[1] - qb[1] * wb[1]) / -1e-3
+    assert abs(s_below / s_above - 1) < 1e-4
+
+
+def test_operating_point_wiggins_water_cut_consistent():
+    """operating_point evaluates the VLP at the inflow's own water cut: the reported
+    BHP is fbhp at the reported rate and 'wc', and wc is above the input below Pb."""
+    from pyrestoolbox import nodal
+    r, opvt = _wiggins_case()
+    c = nodal.Completion(tid=2.441, length=8000, tht=100, bht=180)
+    kw = dict(thp=200, completion=c, reservoir=r, vlpmethod='HB', well_type='oil',
+              oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
+    w = nodal.operating_point(**kw)
+    f = nodal.operating_point(water_ipr='fixed', **kw)
+    assert w['bhp'] < 2500 and 0.3 < w['wc'] < 0.31 and abs(f['wc'] - 0.3) < 1e-12
+    for res in (w, f):
+        bhp = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil',
+                         qt_stbpd=res['rate'], gor=800, wc=res['wc'], gsg=0.65, oil_pvt=opvt)
+        assert abs(bhp - res['bhp']) < 1e-9
+    assert w['rate'] > f['rate']
+
 def test_friction_continuous_through_transition():
     """Fanning f jumped 60% at Re 2100 (16/Re to Colebrook); Churchill (1977) now covers
     Re < 4000, laminar 16/Re is kept and turbulent Serghides values are unchanged."""
