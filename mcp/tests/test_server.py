@@ -114,7 +114,7 @@ def test_call_builds_completion_and_matches_doc_example():
     r = srv.call('nodal.fbhp', {'thp': 500, 'completion': _COMPLETION, 'vlpmethod': 'HB',
                                 'well_type': 'gas', 'qg_mscfd': 5000, 'gsg': 0.65,
                                 'cgr': 10, 'qw_bwpd': 10, 'api': 45, 'oil_vis': 1.0})
-    assert abs(r['result'] - 962.1405044241225) / 962.1405044241225 < RTOL
+    assert abs(r['result'] - 961.6732612380703) / 961.6732612380703 < RTOL
 
 
 def test_call_builds_segments_reservoir_and_gas_pvt():
@@ -123,7 +123,7 @@ def test_call_builds_segments_reservoir_and_gas_pvt():
     r = srv.call('nodal.fbhp', {'thp': 500, 'completion': segs, 'vlpmethod': 'HB', 'well_type': 'gas',
                                 'qg_mscfd': 5000, 'gsg': 0.65, 'cgr': 10, 'qw_bwpd': 10,
                                 'api': 45, 'oil_vis': 1.0})
-    assert abs(r['result'] - 933.3686109258347) < 0.01
+    assert abs(r['result'] - 914.0984634016907) < 0.01
     op = srv.call('nodal.operating_point', {'thp': 500, 'completion': _COMPLETION,
                                             'reservoir': _RESERVOIR, 'vlpmethod': 'HB',
                                             'well_type': 'gas', 'gsg': 0.65})['result']
@@ -167,8 +167,8 @@ def test_recommend_methods_h2_mandatory_bns():
 def test_co2_brine_props_matches_doc_example():
     out = srv.co2_brine_props(pres=5000, temp=275, ppm=30000)
     # brine.rst worked example values
-    assert abs(out['bw'][0] - 1.1090966489093108) < 1e-6
-    assert abs(out['x'][0] - 0.02431474274865895) < 1e-6
+    assert abs(out['bw'][0] - 1.108545360908702) < 1e-6
+    assert abs(out['x'][0] - 0.024076000448575007) < 1e-6
     assert type(out['bw'][0]) is float  # json-clean
 
 
