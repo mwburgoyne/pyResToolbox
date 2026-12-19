@@ -517,12 +517,14 @@ def test_doc_brine_props():
 
 def test_doc_co2_brine_field():
     """brine.rst: CO2_Brine_Mixture field units"""
+    # Re-pinned 2026-12-19 for the SP2010 Eq. 18 salt prefactor (1 + 2m/55.508);
+    # was bw[0] 1.1090966489093108, x[0] 0.02431474274865895.
     mix = brine.CO2_Brine_Mixture(pres=5000, temp=275, ppm=30000, metric=False)
     assert isinstance(mix.bw, list)
     assert len(mix.bw) == 3
-    assert abs(float(mix.bw[0]) - 1.1090966489093108) / 1.1090966489093108 < RTOL
+    assert abs(float(mix.bw[0]) - 1.108545360908702) / 1.108545360908702 < RTOL
     assert isinstance(mix.x, np.ndarray)
-    assert abs(mix.x[0] - 0.02431474274865895) / 0.02431474274865895 < RTOL
+    assert abs(mix.x[0] - 0.024076000448575007) / 0.024076000448575007 < RTOL
 
 def test_doc_co2_brine_metric():
     """brine.rst: CO2_Brine_Mixture metric units"""

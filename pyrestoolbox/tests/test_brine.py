@@ -89,6 +89,43 @@ def test_co2_brine_salt_reduces_solubility():
     assert mix_saline.x[0] < mix_fresh.x[0], \
         f"Salt should reduce xCO2: fresh={mix_fresh.x[0]}, saline={mix_saline.x[0]}"
 
+
+@pytest.mark.parametrize('temp', [25, 60, 95])
+@pytest.mark.parametrize('ppm', [28400, 100000, 200000])
+def test_co2_brine_molality_salting_sp2010_eq18(monkeypatch, temp, ppm):
+    """Spycher & Pruess (2010) Eq. 18 on the molality scale: at equal CO2 gas
+    fugacity and dilute CO2, m_CO2(fresh) / m_CO2(brine) = exp(2*lambda*m +
+    xi*m^2). The mole-fraction prefactor must count Na+ and Cl- (1 + 2m/55.508);
+    the old (1 + m/55.508) broke this by 0.9-6.7% over this grid. Python path,
+    which exposes the gas fugacity coefficient."""
+    from pyrestoolbox.brine import brine as bmod
+    monkeypatch.setattr(bmod, '_RUST_AVAILABLE', False)
+
+    def m_over_f(ppm_):
+        s = brine.CO2_Brine_Mixture(pres=2.0, temp=temp, ppm=ppm_, metric=True)
+        m_co2 = s.x[0] * (bmod.CONMOLA + 2 * s.molaL) / (1 - s.x[0])   # Eq B-6
+        return m_co2 / (s.fugPi[0] * s.y[0] * s.pBar), s.molaL
+
+    r_fresh, _ = m_over_f(0)
+    r_brine, m = m_over_f(ppm)
+    tk = temp + 273.15
+    lam = 0.0002217 * tk + 1.074 / tk + 2648.0 / tk ** 2     # Eq 19, Table 1
+    xi = 0.000013 * tk - 20.12 / tk + 5259.0 / tk ** 2
+    # residual at 2 bar is the finite-CO2 term, <= 7e-4 on this grid
+    assert abs(r_fresh / r_brine / np.exp(2 * lam * m + xi * m * m) - 1) < 1.5e-3
+
+
+def test_co2_brine_saline_rust_python_parity(monkeypatch):
+    """The Eq. 18 salt prefactor lives in both paths; saline Rs must agree."""
+    from pyrestoolbox.brine import brine as bmod
+    if not bmod._RUST_AVAILABLE:
+        pytest.skip("Rust extension not available")
+    rust = brine.CO2_Brine_Mixture(pres=200, temp=80, ppm=150000, metric=True)
+    monkeypatch.setattr(bmod, '_RUST_AVAILABLE', False)
+    py = brine.CO2_Brine_Mixture(pres=200, temp=80, ppm=150000, metric=True)
+    assert abs(rust.x[0] / py.x[0] - 1) < 1e-6
+    assert np.allclose(np.asarray(rust.Rs), np.asarray(py.Rs), rtol=1e-6, atol=0)
+
 def test_co2_brine_density_greater_than_pure():
     """CO2-laden brine should be denser than pure brine"""
     mix = brine.CO2_Brine_Mixture(pres=200, temp=80, ppm=0, metric=True)
@@ -661,7 +698,8 @@ def test_henry_route_removed():
 
 # Procedure-1 equilibrium check values from the S&W refresh refit
 # (github.com/mwburgoyne/SW_Framework_Refresh, tag procedure1-2026-11,
-# procedure1_refit/results/check_values.csv): gas, T degC, P bar, m NaCl,
+# procedure1_refit/results/check_values.csv; N2 brine row from set V1.1, tag
+# brine-basis-2026-12, brine_basis_refit/results/check_values_v11.csv): gas, T degC, P bar, m NaCl,
 # kij_AQ, x_gas, y_H2O. Independent implementation (p1_solver.py).
 _P1_CHECK = [
     ('CO2', 80, 100, 0.0, -5.152160e-02, 1.502273e-02, 1.029166e-02),
@@ -670,7 +708,7 @@ _P1_CHECK = [
     ('H2S', 150, 300, 0.0, 5.888720e-02, 8.570484e-02, 1.066951e-01),
     ('H2S', 80, 100, 2.0, 2.819173e-02, 3.264386e-02, 3.005893e-02),
     ('CH4', 150, 300, 0.0, 8.299541e-03, 3.812144e-03, 2.612455e-02),
-    ('N2', 80, 100, 2.0, -3.704655e-01, 4.361799e-04, 5.449174e-03),
+    ('N2', 80, 100, 2.0, -3.819310e-01, 4.627907e-04, 5.449029e-03),
     ('H2', 150, 300, 0.0, -3.449859e-01, 5.964519e-03, 2.147956e-02),
     ('C2H6', 80, 100, 0.0, -6.169656e-02, 7.365275e-04, 5.586771e-03),
     ('C3H8', 80, 100, 0.0, -1.041245e-01, 2.504517e-04, 3.244081e-03),

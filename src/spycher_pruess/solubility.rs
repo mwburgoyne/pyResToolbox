@@ -183,7 +183,8 @@ impl SpState {
         let lamb = cl[0] * t + cl[1] / t + cl[2] / (t * t);
         let zeta = cz[0] * t + cz[1] / t + cz[2] / (t * t);
 
-        self.gamma_prime = (1.0 + self.molal / CONMOLA)
+        // Prefactor sums every non-CO2 solute (Na+ and Cl-): 2m for NaCl
+        self.gamma_prime = (1.0 + 2.0 * self.molal / CONMOLA)
             * (self.molal * (2.0 * lamb + self.molal * zeta)).exp();
     }
 

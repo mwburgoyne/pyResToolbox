@@ -257,9 +257,9 @@ Usage example for 5000 psia x 275 deg F and 3% NaCl brine:
     >>> from pyrestoolbox import brine
     >>> mix = brine.CO2_Brine_Mixture(pres = 5000, temp = 275, ppm = 30000, metric = False)
     >>> mix.bw  # Returns [CO2 Saturated, Pure Brine, Freshwater]
-    [1.1090966489093108, 1.054302417027164, 1.0542033928155845]
+    [1.108545360908702, 1.054302417027164, 1.0542033928155845]
     >>> mix.x  # Returns molar fractions in aqueous phase [xCO2, xH2O]
-    array([0.02431474, 0.95742965])
+    array([0.024076  , 0.95766392])
     
 Usage example for 175 Bara x 85 degC and 0% NaCl brine:
 
@@ -553,7 +553,7 @@ of this page for the routes, the fitted shifts and their validity limits.
 
        Both frameworks solve Soreide & Whitson's own procedure (S&W 1992 Eqs. 10a/10b): one equilibrium in which the aqueous phase uses kij_AQ and the gas phase uses kij_NA and carries its equilibrium water. Before 3.10.0 the flash was a dual flash (kij_AQ in both phases for the dissolved gas, kij_NA in both for the water content), with kij_AQ coefficients that had been regressed against a dry, pure-gas vapour; neither matched how S&W fitted their correlations.
 
-       * ``'default'`` - the `Burgoyne & Nielsen (2026) <https://doi.org/10.1016/j.fluid.2026.114824>`_ framework refitted on that procedure with the paper's data, functional forms and Sechenov targets (coefficients, fit statistics and technical note: `SW_Framework_Refresh, procedure1_refit <https://github.com/mwburgoyne/SW_Framework_Refresh/tree/procedure1-2026-11/procedure1_refit>`_). The **original S&W water alpha is retained**, the freshwater kij_AQ are the procedure-1 refit, kij_NA are the paper's (unchanged by the refit), and salinity is carried by an additive embedded ``delta_kij(T, m)``. Freshwater solubility MARE on the paper's data: CO2 12.4%, H2S 6.8% (excluding 18 suspect points), CH4 3.9%, N2 5.3%, H2 11.3%, C2H6 8.4%, C3H8 3.4%, He 6.3%. The paper's published coefficients are not retained: they are correct only inside the dry-vapour solve they were fitted with.
+       * ``'default'`` - the `Burgoyne & Nielsen (2026) <https://doi.org/10.1016/j.fluid.2026.114824>`_ framework refitted on that procedure with the paper's data, functional forms and Sechenov targets (coefficients, fit statistics and technical note: `SW_Framework_Refresh, procedure1_refit <https://github.com/mwburgoyne/SW_Framework_Refresh/tree/procedure1-2026-11/procedure1_refit>`_; the N2 salinity term is set V1.1 from `brine_basis_refit <https://github.com/mwburgoyne/SW_Framework_Refresh/tree/brine-basis-2026-12/brine_basis_refit>`_, refitted after the N2 brine data were put on a salt-free mole-fraction basis). The **original S&W water alpha is retained**, the freshwater kij_AQ are the procedure-1 refit, kij_NA are the paper's (unchanged by the refit), and salinity is carried by an additive embedded ``delta_kij(T, m)``. Freshwater solubility MARE on the paper's data: CO2 12.4%, H2S 6.8% (excluding 18 suspect points), CH4 3.9%, N2 5.3%, H2 11.3%, C2H6 8.4%, C3H8 3.4%, He 6.3%. The paper's published coefficients are not retained: they are correct only inside the dry-vapour solve they were fitted with.
        * ``'sw_original'`` - Soreide & Whitson (1992) exactly as published: their water alpha, their kij correlations, salinity embedded in kij for the hydrocarbons, CO2 and N2. H2, H2S and He have no embedded term there and take the ``'default'`` delta_kij under ``'embedded'``.
 
        ``'dropin'`` (the pre-3.7.5 name of ``'default'``) is still accepted. ``'mc3'`` (and its old name ``'proposed'``) was removed in 3.10.0: it had no procedure-1 fit and the paper did not adopt it. Passing it raises ``ValueError``.
@@ -563,7 +563,7 @@ of this page for the routes, the fitted shifts and their validity limits.
 
        * ``'auto'`` (default) - ``'embedded'``, the route both frameworks were fitted with.
        * ``'embedded'`` - salinity inside kij_AQ: the fitted ``delta_kij(T, m)`` under ``'default'``, S&W's own salinity terms under ``'sw_original'``.
-       * ``'gamma_phi'`` - Sechenov salting-out applied as an activity coefficient on the dissolved gas, leaving the BIP freshwater. Under ``'default'`` the ks models are the paper's recommendations (Dubessy et al. 2005 - 0.011 for CO2, Akinfiev et al. 2016 + 0.019 for H2S, S&W Eq. 8 + 0.02 for N2, S&W Eq. 8 otherwise). ``'sechenov'`` is an accepted alias.
+       * ``'gamma_phi'`` - Sechenov salting-out applied as an activity coefficient on the dissolved gas, leaving the BIP freshwater. Under ``'default'`` the ks models are the paper's recommendations (Dubessy et al. 2005 - 0.011 for CO2, Akinfiev et al. 2016 + 0.019 for H2S, S&W Eq. 8 + 0.007 for N2, S&W Eq. 8 otherwise). ``'sechenov'`` is an accepted alias.
        * ``'explicit'`` - brine treated as a component in the flash.
 
        The Rust-accelerated flash covers ``'default'`` with ``'embedded'`` (the default pairing, and any salt-free ``'default'`` case). Anything else runs the pure-Python flash and returns the same numbers.

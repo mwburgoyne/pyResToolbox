@@ -123,7 +123,7 @@ fn embedded_delta_params(comp_idx: usize) -> Option<(f64, f64, f64, f64, f64, f6
                          0.006766107309550113, -0.007355686498441823)),
         IDX_H2S => Some((373.2, 0.04743797774228006, -0.09161393978798885, 0.049823955842864476, 0.0, 0.0)),
         IDX_CH4 => Some((190.6, 0.1343908999845734, -0.13425828898747677, 0.040842761446578946, 0.0, 0.0)),
-        IDX_N2 => Some((126.1, 0.2194835079768253, -0.14859950898753865, 0.030616725180758284, 0.0, 0.0)),
+        IDX_N2 => Some((126.1, 0.2163030609293325, -0.1463516119186371, 0.029488645422283494, 0.0, 0.0)),
         IDX_H2 => Some((33.145, 0.37671225100706046, -0.06473044235781623, 0.0031554140401859033, 0.0, 0.0)),
         IDX_HE => Some((5.1953, 0.36301971362904206, -0.009639364760477095, 7.093021514306463e-05, 0.0, 0.0)),
         IDX_C2H6 => Some((305.4, 0.07776955167556454, -0.12336029130715784, 0.06258661601243726, 0.0, 0.0)),
@@ -257,7 +257,7 @@ pub fn sw_equation_8_ks(t_c: f64, tb_k: f64) -> f64 {
 /// Get Sechenov coefficient ks for a given gas.
 ///
 /// For CO2 and H2S, specialized models are used on the Python side. This Rust implementation provides the S&W Eq 8 fallback
-/// plus the N2 +0.02 offset.
+/// plus the N2 +0.007 offset.
 #[allow(dead_code)]  // Sechenov salting path, not currently reached
 pub fn get_sechenov_ks_sw(comp_idx: usize, t_k: f64) -> f64 {
     if comp_idx >= NUM_COMPONENTS || comp_idx == IDX_H2O {
@@ -266,9 +266,9 @@ pub fn get_sechenov_ks_sw(comp_idx: usize, t_k: f64) -> f64 {
     let t_c = t_k - 273.15;
     let tb_k = COMPONENT_DB[comp_idx].tb;
     let mut ks = sw_equation_8_ks(t_c, tb_k);
-    // N2: empirical +0.02 offset
+    // N2: +0.007 offset (V1.1 Sechenov target)
     if comp_idx == IDX_N2 {
-        ks += 0.02;
+        ks += 0.007;
     }
     ks
 }

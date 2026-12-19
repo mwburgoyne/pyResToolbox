@@ -394,8 +394,9 @@ def kij_aq_ch4_sw_original(T_K: float, salinity_molal: float = 0.0) -> float:
 # Burgoyne & Nielsen (2026, FPE 114824) forms and data, refitted on S&W's own
 # equilibrium procedure (one equilibrium, kij_AQ in the aqueous phase, kij_NA in
 # the vapour carrying its water; S&W 1992 Eqs 10a/10b). Coefficients verbatim
-# from SW_Framework_Refresh procedure1_refit/results/p1_params.json (public tag
-# procedure1-2026-11). The parameters are strongly correlated: keep every digit.
+# from SW_Framework_Refresh brine_basis_refit/results/v11_params.json (public tag
+# brine-basis-2026-12, set V1.1; identical to procedure1_refit/results/p1_params.json
+# except the N2 embedded row). The parameters are strongly correlated: keep every digit.
 # The published (dry-vapour) coefficients they replace are not retained.
 def kij_aq_co2_dropin(T_K: float, salinity_molal: float = 0.0) -> float:
     """CO2: cubic in T(K), n=606, MAE=0.0087 (procedure 1, S&W alpha)."""
@@ -504,13 +505,15 @@ KIJ_AQ_DEFAULT: Dict[str, Callable] = {
 # Tr = T/Tc for each gas. Fitted on procedure 1 (S&W alpha with NaCl molality,
 # kij_NA vapour) to the Burgoyne & Nielsen (2026) Sechenov targets: Dubessy et al.
 # 2005 - 0.011 (CO2), Akinfiev et al. 2016 + 0.019 (H2S), S&W Eq 8 otherwise
-# (Tb 4.2238 K for He). Verbatim from procedure1_refit/results/p1_params.json.
+# (Tb 4.2238 K for He). Verbatim from brine_basis_refit/results/v11_params.json
+# (V1.1): the N2 row is refitted to S&W Eq 8 + 0.007 after the brine data were put
+# on a salt-free mole-fraction basis (was + 0.02 against molecular-basis data).
 EMBEDDED_SALINITY_PARAMS_DEFAULT: Dict[str, Dict] = {
     'CO2':     {'Tc': 304.2, 'a0': 0.0408481264767325, 'a1': -0.07898609940571702, 'a2': 0.050275716341630625,
                'b0': 0.006766107309550113, 'b1': -0.007355686498441823},
     'H2S':     {'Tc': 373.2, 'a0': 0.04743797774228006, 'a1': -0.09161393978798885, 'a2': 0.049823955842864476},
     'CH4':     {'Tc': 190.6, 'a0': 0.1343908999845734, 'a1': -0.13425828898747677, 'a2': 0.040842761446578946},
-    'N2':      {'Tc': 126.1, 'a0': 0.2194835079768253, 'a1': -0.14859950898753865, 'a2': 0.030616725180758284},
+    'N2':      {'Tc': 126.1, 'a0': 0.2163030609293325, 'a1': -0.1463516119186371, 'a2': 0.029488645422283494},
     'H2':      {'Tc': 33.145, 'a0': 0.37671225100706046, 'a1': -0.06473044235781623, 'a2': 0.0031554140401859033},
     'He':      {'Tc': 5.1953, 'a0': 0.36301971362904206, 'a1': -0.009639364760477095, 'a2': 7.093021514306463e-05},
     'C2H6':    {'Tc': 305.4, 'a0': 0.07776955167556454, 'a1': -0.12336029130715784, 'a2': 0.06258661601243726},
@@ -748,9 +751,10 @@ def get_sechenov_ks(gas: str, T_K: float, salinity_molal: float = 1.0,
         raise ValueError(f"Unknown gas: {gas}")
     T_C = T_K - 273.15
     ks = sw_equation_8_ks(T_C, COMPONENTS[gas].Tb)
-    # N2: empirical +0.02 offset (Burgoyne & Nielsen 2026 recommendation)
+    # N2: +0.007 offset (V1.1, SW_Framework_Refresh brine_basis_refit; Burgoyne &
+    # Nielsen 2026 gave +0.02 from brine data on a molecular mole-fraction basis)
     if gas == 'N2' and framework == 'default':
-        ks += 0.02
+        ks += 0.007
     return ks
 
 

@@ -729,8 +729,9 @@ class CO2_Brine_Mixture():
         lamB = cL[0] * self.tKel + cL[1] / self.tKel + cL[2] / self.tKel ** 2
         zetA = cZ[0] * self.tKel + cZ[1] / self.tKel + cZ[2] / self.tKel ** 2
         
-        #==Hassanzadeh Equation (12)============================================
-        self.gamma_prime = (1.0 + self.molaL / CONMOLA) * np.exp(self.molaL * (2.0 * lamB + self.molaL * zetA))
+        #==Spycher & Pruess (2010) Eq. 18: the prefactor converts molality to
+        #  mole fraction and sums every non-CO2 solute, Na+ and Cl-, so 2m for NaCl
+        self.gamma_prime = (1.0 + 2.0 * self.molaL / CONMOLA) * np.exp(self.molaL * (2.0 * lamB + self.molaL * zetA))
     
     
     def aMix_RK(self):
@@ -1620,7 +1621,8 @@ class SoreideWhitson:
                 framework refitted on that procedure: the original S&W water
                 alpha, procedure-1 freshwater kij_AQ and an additive embedded
                 salinity delta_kij (coefficients and technical note:
-                github.com/mwburgoyne/SW_Framework_Refresh, procedure1_refit/).
+                github.com/mwburgoyne/SW_Framework_Refresh, procedure1_refit/;
+                N2 salinity term updated to set V1.1 in brine_basis_refit/).
                 'sw_original' is S&W 1992 as published. 'dropin' is a legacy
                 name for 'default'. 'mc3' and 'proposed' were removed in 3.10.0.
             salinity_method: How salinity enters the flash. 'auto' (default) is
@@ -1628,7 +1630,7 @@ class SoreideWhitson:
                 inside kij_AQ. 'gamma_phi' applies Sechenov salting-out through
                 an activity coefficient on the freshwater kij_AQ (CO2 Dubessy et
                 al. 2005 - 0.011, H2S Akinfiev et al. 2016 + 0.019, N2 S&W Eq 8
-                + 0.02, others S&W Eq 8, under 'default'). 'explicit' corrects a
+                + 0.007, others S&W Eq 8, under 'default'). 'explicit' corrects a
                 freshwater flash after the solve. 'sechenov' is a legacy alias
                 for 'gamma_phi'.
 
