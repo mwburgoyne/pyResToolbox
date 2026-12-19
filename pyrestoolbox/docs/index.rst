@@ -44,6 +44,7 @@ Liquid loading (Turner, Coleman critical rate)        nodal.critical_gas_rate
 Erosional velocity (API RP 14E)                       nodal.erosional_velocity
 Wellhead choke (Gilbert, Ros, Baxendell, Achong)      nodal.choke_flow
 Wellhead choke, critical and subcritical (Sachdeva)   nodal.choke_flow_sachdeva
+Wellhead choke, oil/water/gas (Perkins)               nodal.choke_flow_perkins
 Gas pipeline pressure drop or capacity                pipeline.gas_pipeline
 VFP tables for simulation                             simtools.make_vfpprod, simtools.make_vfpinj
 Decline fit, forecast, EUR                            dca.fit_decline, dca.fit_decline_cum, dca.forecast, dca.eur

@@ -57,6 +57,8 @@ Function List
      - `pyrestoolbox.nodal.choke_flow`_
    * - Wellhead Choke (Sachdeva, critical and subcritical)
      - `pyrestoolbox.nodal.choke_flow_sachdeva`_
+   * - Wellhead Choke (Perkins, oil, water and gas, critical and subcritical)
+     - `pyrestoolbox.nodal.choke_flow_perkins`_
 
 
 pyrestoolbox.nodal.WellSegment
@@ -1288,6 +1290,110 @@ Examples:
     503.6
     >>> round(nodal.choke_flow_sachdeva(p_down=100, degf=120, glr=800, q_liq=1000, size=32, sg=0.7, sg_liq=0.85)['p_up'], 2)
     540.78
+
+
+pyrestoolbox.nodal.choke_flow_perkins
+=====================================
+
+.. code-block:: python
+
+    choke_flow_perkins(p_down, degf, glr, p_up=None, q_liq=None, size=None, wc=0.0,
+                       api=45.0, sg=0.65, d_up=None, d_down=None, cd=0.826,
+                       co2=0, h2s=0, n2=0, h2=0, metric=False) -> dict
+
+Mechanistic multiphase choke model of Perkins (1993), Critical and Subcritical Flow of Multiphase Mixtures Through Chokes, SPE Drilling & Completion 8(4), 271-276 (doi 10.2118/20633-PA): isentropic flow of a gas, oil and water mixture from the general energy equation, valid in critical and subcritical flow. Give exactly two of ``p_up``, ``q_liq`` and ``size``; the third is solved. Compared with ``choke_flow_sachdeva`` it carries oil and water as separate phases, each with its own heat capacity, takes gas into solution, and can include the upstream approach velocity and the downstream pressure recovery.
+
+With f the mass fractions of free gas, oil and water per lbm of mixture (frozen through the choke), the polytropic exponent is n = (f_g F Cvg + f_o Cvo + f_w Cvw) / (f_g Cvg + f_o Cvo + f_w Cvw) (Eq. A-19), with F = Cp/Cv of the gas and Cvg = z R / [M (F - 1)] (Eq. A-17). The isentropic throat velocity and mass flow are Eqs. A-26 and A-28:
+
+.. code-block:: text
+
+    w_i = A2 V2 / (f_g v1 pr^(-1/n) + vL)
+    V2^2 = 2 gc {(144 p1 f_g v1 + (sum f Cv) T1)(1 - pr^((n-1)/n)) + 144 p1 vL (1 - pr)}
+           / {1 - (A2/A1)^2 [(f_g v1 + vL) / (f_g v1 pr^(-1/n) + vL)]^2}
+
+with pr the throat/upstream pressure ratio, v1 the upstream gas specific volume, vL = f_o/rho_o + f_w/rho_w (ft3/lbm), p1 in psia and T1 in deg R (the paper's lambda and alpha_1 terms rearranged so the gas-free limit stays finite). The critical ratio is the pr that maximises w_i (Eq. A-29), with n evaluated at the mean upstream-throat pressure and temperature (T2 from Eq. C-1) and iterated, as the paper's Appendix C does. The throat pressure in subcritical flow comes from the recovered downstream pressure by Eq. 7, p3 = p1 - (p1 - p4) / [1 - (dc/dd)^1.85], when ``d_down`` is given (otherwise p3 = ``p_down``). Flow is critical when p3 is at or below the critical throat pressure; the rate is continuous, with continuous slope, through the switch. The actual rate is ``cd`` times the isentropic rate (Eq. 8); the default 0.826 is the paper's best value over 1,432 critical and subcritical data sets (air/water, air/kerosene, natural gas/oil, natural gas/water and water), with a 15.4% standard deviation; per-set best values ranged 0.777-0.899.
+
+Fluid properties: gas dissolved in oil (Eq. 2), oil FVF (Eq. 3), gas dissolved in water (Eq. 4) and water FVF (Eqs. 5-6) are the paper's; ``glr`` is the total producing ratio and the dissolved gas is subtracted from it at upstream conditions, so a low ``glr`` can leave no free gas (then n = 1 and the flow is the incompressible orifice equation, never critical). Water Cv is 1 Btu/(lbm degF) as in the paper. Oil Cv is Cragoe's (1929) (0.388 + 0.00045 T) / sqrt(gamma_o) Btu/(lbm degF): the paper's Eq. 1 is a linearisation of it in API whose printed temperature coefficient is about ten times too large (0.97 against 0.47 Btu/(lbm degF) for a 35 API oil at 100 degF). Gas Z and Cp/Cv come from the BNS EOS (``gas.gas_z``, ``gas.gas_thermal``) in place of the paper's methane-only Vennix-Kobayashi equation and Johnson's methane tables. In the paper's Eq. A-30 the factor (A2/A1) on the right-hand side should be squared; the implementation maximises the flux directly and is unaffected.
+
+.. list-table:: Inputs
+   :widths: 10 15 40
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - p_down
+     - float
+     - Recovered downstream pressure (psia | barsa)
+   * - degf
+     - float
+     - Upstream temperature (deg F | deg C)
+   * - glr
+     - float
+     - Total producing gas-liquid ratio, free plus dissolved (scf/STB | sm3/sm3), >= 0
+   * - p_up, q_liq, size
+     - float
+     - Upstream pressure (psia | barsa), total liquid rate at stock-tank conditions (STB/d | sm3/d), choke diameter in 64ths of an inch (both unit systems). Give two
+   * - wc
+     - float
+     - Water cut, fraction of ``q_liq``. Default 0
+   * - api, sg
+     - float
+     - Stock-tank oil gravity (deg API) and gas SG (air = 1). Defaults 45 and 0.65
+   * - d_up
+     - float
+     - Upstream pipe ID (in | mm). None (default) neglects the approach velocity (A2/A1 = 0)
+   * - d_down
+     - float
+     - Downstream pipe ID (in | mm). None (default) takes the throat-exit pressure as ``p_down`` (no recovery, Eq. 7 not applied)
+   * - cd
+     - float
+     - Discharge coefficient. Default 0.826
+   * - co2, h2s, n2, h2
+     - float
+     - Mole fractions in the gas
+   * - metric
+     - bool
+     - If True, inputs and outputs in Eclipse METRIC units
+
+.. list-table:: Returns (dict)
+   :widths: 10 40
+   :header-rows: 1
+
+   * - Key
+     - Description
+   * - 'p_up', 'q_liq', 'size'
+     - Upstream pressure (psia | barsa), total liquid rate (STB/d | sm3/d) and choke size (64ths)
+   * - 'q_oil', 'q_water', 'q_gas'
+     - Oil and water rates (STB/d | sm3/d) and total gas rate, free plus dissolved (Mscf/d | sm3/d)
+   * - 'critical'
+     - True when the throat-exit pressure is at or below the critical throat pressure
+   * - 'y_crit', 'y'
+     - Critical throat/upstream pressure ratio, and the ratio used (y_crit when critical)
+   * - 'p_throat'
+     - Throat pressure (psia | barsa)
+   * - 'n'
+     - Polytropic exponent
+   * - 'x'
+     - Free-gas mass fraction at upstream conditions
+   * - 'mass_rate'
+     - Mass rate through the choke (lbm/s | kg/s)
+
+Examples:
+
+.. code-block:: python
+
+    >>> r = nodal.choke_flow_perkins(p_down=100, degf=120, glr=800, p_up=400, size=32, api=35, sg=0.7, wc=0.2)
+    >>> round(r['q_liq'], 1), r['critical'], round(r['y_crit'], 4)
+    (783.0, True, 0.5774)
+    >>> round(nodal.choke_flow_perkins(p_down=330, degf=120, glr=800, p_up=400, size=32, api=35, sg=0.7, wc=0.2)['q_liq'], 1)
+    637.9
+    >>> round(nodal.choke_flow_perkins(p_down=330, degf=120, glr=800, p_up=400, size=32, api=35, sg=0.7, wc=0.2, d_down=1.0)['q_liq'], 1)
+    710.5
+    >>> round(nodal.choke_flow_perkins(p_down=100, degf=120, glr=800, q_liq=1000, size=32, api=35, sg=0.7, wc=0.2)['p_up'], 2)
+    505.64
+
+With a 1 in downstream line, Eq. 7 puts the throat pressure below the 330 psia recovered pressure, so the same pressures pass more liquid.
 
 
 Calculation Methods and Class Objects

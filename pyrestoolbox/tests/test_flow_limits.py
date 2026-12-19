@@ -199,3 +199,129 @@ def test_sachdeva_errors():
         nodal.choke_flow_sachdeva(p_down=100, degf=120, glr=0, p_up=400, size=32)
     with pytest.raises(ValueError, match="exceed p_down"):
         nodal.choke_flow_sachdeva(p_down=500, degf=120, glr=800, p_up=400, size=32)
+
+
+# --- Perkins (1993) ---------------------------------------------------------------
+
+_PK = dict(p_down=100, degf=120, glr=800, api=35, sg=0.7)
+
+
+def _a30_residual(pr, p1, fl, cvg, n, area_ratio, square_rhs_ratio=True):
+    """Perkins (1993) Eq. A-30, LHS - RHS, in the paper's lambda and alpha_1.
+
+    The printed RHS carries (A2/A1) unsquared; the derivative of Eq. A-28 has it squared
+    (square_rhs_ratio=True). With A2/A1 = 0 the two readings agree.
+    """
+    from pyrestoolbox.nodal import _choke_perkins as pk
+    fg = fl.fg
+    v1 = fl.vg1 / fg
+    a1 = fl.vl / v1
+    # lambda = f_g + (sum f Cv) M / (z R), and 144 p1 v1 = z R T1 / M (Eq. A-7)
+    lam = fg + (fg * cvg + fl.cl) * pk._BTU_TO_FTLBF * fl.t1r / (pk._SQIN_PER_SQFT * p1 * v1)
+    s = fg * pr ** (-1.0 / n) + a1
+    g = 1.0 - area_ratio ** 2 * ((fg + a1) / s) ** 2
+    lhs = ((2 * lam * (1 - pr ** ((n - 1) / n)) + 2 * a1 * (1 - pr))
+           * (g * fg / n * pr ** (-(1 + n) / n)
+              + area_ratio ** 2 * fg / n * (fg + a1) ** 2 * pr ** (-(1 + n) / n) / s ** 2))
+    rhs_ratio = area_ratio ** 2 if square_rhs_ratio else area_ratio
+    rhs = (1 - rhs_ratio * ((fg + a1) / s) ** 2) * s * (lam * (n - 1) / n * pr ** (-1.0 / n) + a1)
+    return lhs - rhs
+
+
+@pytest.mark.parametrize("area_ratio", [0.0, 0.25])
+def test_perkins_critical_ratio_is_the_flux_maximum_of_eq_a30(area_ratio):
+    """The flux maximum found numerically satisfies Eq. A-30 (Perkins 1993).
+
+    With an approach-velocity term it does so only with (A2/A1)^2 on the right-hand
+    side: the printed (A2/A1) is a misprint.
+    """
+    from pyrestoolbox.nodal import _choke_perkins as pk
+    p1 = 400.0
+    zkw = dict(co2=0, h2s=0, n2=0, h2=0)
+    fl = pk._perkins_fluid(p1, 120.0, 800.0, 0.2, 35.0, 0.7, dict(zkw, zmethod='BNS', cmethod='BNS'))
+    cvg, f = pk._gas_cv_ratio(p1, 120.0, 0.7, zkw)
+    n = pk._polytropic_n(fl, cvg, f)
+    yc = pk._critical_ratio(p1, fl, cvg, n, area_ratio)
+    scale = abs(_a30_residual(0.5 * yc, p1, fl, cvg, n, area_ratio))
+    assert abs(_a30_residual(yc, p1, fl, cvg, n, area_ratio)) < 1e-7 * scale
+    if area_ratio > 0:
+        assert abs(_a30_residual(yc, p1, fl, cvg, n, area_ratio, square_rhs_ratio=False)) > 1e-3 * scale
+
+
+def test_perkins_incompressible_limit_is_orifice_equation():
+    """Gas-free water: w = cd A sqrt(2 gc rho dp) / sqrt(1 - beta^4), never critical."""
+    from pyrestoolbox.nodal import _choke_perkins as pk
+    r = nodal.choke_flow_perkins(p_down=300, degf=60, glr=0, wc=1, p_up=400, size=32, d_up=2.0)
+    assert not r['critical'] and r['y_crit'] == 0.0 and r['x'] == 0.0
+    _, bw = pk._water_props(400.0, 60.0)
+    rho = 62.367 / bw
+    beta = 0.5 / 2.0
+    area = math.pi / 4 * (0.5 / 12) ** 2
+    w = 0.826 * area * math.sqrt(2 * 32.174 * rho * 144 * 100) / math.sqrt(1 - beta ** 4)
+    assert r['mass_rate'] == pytest.approx(w, rel=1e-12)
+
+
+def test_perkins_gas_limit_approaches_isentropic_nozzle():
+    """Almost-dry gas: n -> F and y_crit -> (2 / (F + 1))^(F / (F - 1))."""
+    r = nodal.choke_flow_perkins(p_down=20, degf=100, glr=1e8, wc=1, p_up=60, size=16)
+    f = r['n']
+    assert 1.25 < f < 1.35
+    assert r['y_crit'] == pytest.approx((2 / (f + 1)) ** (f / (f - 1)), rel=2e-3)
+
+
+def test_perkins_regimes_continuous_and_round_trips():
+    r = nodal.choke_flow_perkins(p_up=400, size=32, **_PK)
+    assert r['critical'] and 0.4 < r['y_crit'] < 0.7 and 0 < r['x'] < 1
+    assert r['p_throat'] == pytest.approx(400 * r['y_crit'])
+    # Rate independent of p_down while critical; continuous and falling once subcritical
+    assert nodal.choke_flow_perkins(p_up=400, size=32, **dict(_PK, p_down=150))['q_liq'] == pytest.approx(r['q_liq'], rel=1e-12)
+    edge = nodal.choke_flow_perkins(p_up=400, size=32, **dict(_PK, p_down=400 * r['y_crit'] * (1 + 1e-9)))
+    assert not edge['critical'] and edge['q_liq'] == pytest.approx(r['q_liq'], rel=1e-8)
+    q = [nodal.choke_flow_perkins(p_up=400, size=32, **dict(_PK, p_down=pd))['q_liq'] for pd in (250, 300, 350, 390)]
+    assert all(a > b for a, b in zip(q, q[1:]))
+    # Solving for p_up and size returns the inputs
+    assert nodal.choke_flow_perkins(q_liq=r['q_liq'], size=32, **_PK)['p_up'] == pytest.approx(400, rel=1e-9)
+    assert nodal.choke_flow_perkins(q_liq=r['q_liq'], p_up=400, **_PK)['size'] == pytest.approx(32, rel=1e-9)
+    assert r['q_gas'] == pytest.approx(r['q_liq'] * 0.8)
+
+
+def test_perkins_pressure_recovery_and_approach_velocity():
+    """Eq. 7 lowers the throat pressure below p_down; the approach term raises the flux."""
+    base = nodal.choke_flow_perkins(p_up=400, size=32, **dict(_PK, p_down=330))
+    rec = nodal.choke_flow_perkins(p_up=400, size=32, d_down=1.0, **dict(_PK, p_down=330))
+    assert not base['critical'] and base['p_throat'] == pytest.approx(330)
+    p3 = 400 - (400 - 330) / (1 - 0.5 ** 1.85)
+    assert rec['p_throat'] == pytest.approx(max(p3, 400 * rec['y_crit']))
+    assert rec['q_liq'] > base['q_liq']
+    app = nodal.choke_flow_perkins(p_up=400, size=32, d_up=1.0, **dict(_PK, p_down=330))
+    assert app['q_liq'] > base['q_liq']
+
+
+def test_perkins_dissolved_gas_reduces_free_gas():
+    """glr below the oil's Eq. 2 solubility leaves no free gas: liquid-only flow."""
+    r = nodal.choke_flow_perkins(p_up=2000, size=32, p_down=1500, degf=150, glr=100, api=35)
+    assert r['x'] == 0.0 and not r['critical']
+    r2 = nodal.choke_flow_perkins(p_up=2000, size=32, p_down=1500, degf=150, glr=2000, api=35)
+    assert 0 < r2['x'] < 1
+
+
+def test_perkins_metric_matches_field():
+    f = nodal.choke_flow_perkins(p_up=400, size=32, wc=0.3, d_up=2.0, d_down=2.0, **_PK)
+    m = nodal.choke_flow_perkins(p_down=100 * PSI_TO_BAR, degf=degf_to_degc(120),
+                                 glr=800 * SCF_PER_STB_TO_SM3_PER_SM3, api=35, sg=0.7, wc=0.3,
+                                 p_up=400 * PSI_TO_BAR, size=32, d_up=50.8, d_down=50.8, metric=True)
+    assert m['q_liq'] == pytest.approx(f['q_liq'] * STB_TO_SM3, rel=1e-9)
+    assert m['q_gas'] == pytest.approx(f['q_gas'] * MSCF_TO_SM3, rel=1e-9)
+    assert m['p_throat'] == pytest.approx(f['p_throat'] * PSI_TO_BAR, rel=1e-9)
+    assert m['mass_rate'] == pytest.approx(f['mass_rate'] * 0.45359237, rel=1e-9)
+
+
+def test_perkins_errors():
+    with pytest.raises(ValueError, match="exactly two"):
+        nodal.choke_flow_perkins(p_up=400, **_PK)
+    with pytest.raises(ValueError, match="exceed p_down"):
+        nodal.choke_flow_perkins(p_up=90, size=32, **_PK)
+    with pytest.raises(ValueError, match="smaller than the pipe"):
+        nodal.choke_flow_perkins(p_up=400, size=64, d_up=1.0, **_PK)
+    with pytest.raises(ValueError, match="wc must be"):
+        nodal.choke_flow_perkins(p_up=400, size=32, wc=1.5, **_PK)

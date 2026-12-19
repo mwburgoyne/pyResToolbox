@@ -1886,3 +1886,14 @@ def test_doc_nodal_choke_flow_sachdeva():
     assert (round(r['q_liq'], 1), r['critical'], round(r['y_crit'], 4)) == (742.4, True, 0.5929)
     assert round(nodal.choke_flow_sachdeva(p_up=400, size=32, **dict(kw, p_down=350))['q_liq'], 1) == 503.6
     assert round(nodal.choke_flow_sachdeva(q_liq=1000, size=32, **kw)['p_up'], 2) == 540.78
+
+
+def test_doc_nodal_choke_flow_perkins():
+    """nodal.rst: choke_flow_perkins examples"""
+    from pyrestoolbox import nodal
+    kw = dict(p_down=100, degf=120, glr=800, api=35, sg=0.7, wc=0.2)
+    r = nodal.choke_flow_perkins(p_up=400, size=32, **kw)
+    assert (round(r['q_liq'], 1), r['critical'], round(r['y_crit'], 4)) == (783.0, True, 0.5774)
+    assert round(nodal.choke_flow_perkins(p_up=400, size=32, **dict(kw, p_down=330))['q_liq'], 1) == 637.9
+    assert round(nodal.choke_flow_perkins(p_up=400, size=32, d_down=1.0, **dict(kw, p_down=330))['q_liq'], 1) == 710.5
+    assert round(nodal.choke_flow_perkins(q_liq=1000, size=32, **kw)['p_up'], 2) == 505.64
