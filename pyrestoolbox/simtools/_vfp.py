@@ -160,7 +160,7 @@ def _format_vfpprod(table_num, datum_depth, flo_type, wfr_type, gfr_type,
     lines.append("--")
     lines.append("VFPPROD")
     lines.append(f"  {table_num}  {datum_depth:.5E}  {flo_type}  {wfr_type}  {gfr_type}"
-                 f"  THP  ''  {unit_system}  BHP /")
+                 f"  THP  {_alq_type(alq_values)}  {unit_system}  BHP /")
     lines.append("  " + "  ".join(f"{r:.5E}" for r in flo_rates) + " /")
     lines.append("  " + "  ".join(f"{t:.5E}" for t in thp_values) + " /")
     lines.append("  " + "  ".join(f"{w:.5E}" for w in wfr_values) + " /")
@@ -285,7 +285,8 @@ def _sweep_vfpprod_bhp(completion, vlpm, well_type, thp_values, wfr_values,
                                     vlpmethod=vlpm, well_type='oil',
                                     oil_pvt=oil_pvt,
                                     qt_stbpd=flo / (1.0 - wct) if wct > 0 else flo,
-                                    gor=gfr * 1000.0,
+                                    # lift gas Mscf/d per stb/d of oil adds to the GOR
+                                    gor=(gfr + (alq / flo if alq else 0)) * 1000.0,
                                     wc=wct, wsg=wsg, gsg=gsg,
                                     pb=pb, rsb=rsb, sgsp=sgsp, api=api)
                             bhp_array[it, iw, ig, ia, iflo] = bhp_val
@@ -471,6 +472,24 @@ def _vfpprod_default_axes(is_gas, flo_rates, thp_values, wfr_values, gfr_values,
     return flo_rates, thp_values, wfr_values, gfr_values, alq_values
 
 
+def _lift_gas_rates(is_gas, flo_rates, alq_values, metric):
+    """The ALQ axis in Mscf/d. It is a lift gas rate, which only an oil well with oil flowing can take."""
+    if alq_values is None or not any(alq_values):
+        return alq_values
+    if min(alq_values) < 0:
+        raise ValueError(f"alq_values (lift gas rates) must not be negative, got {alq_values}")
+    if is_gas:
+        raise ValueError("alq_values is the lift gas rate of an oil well; a gas well takes only [0]")
+    if flo_rates is not None and min(flo_rates) <= 0:
+        raise ValueError("flo_rates must be above zero in a table with lift gas in alq_values")
+    return _rates_sm3d_to_field(alq_values, True) if metric else alq_values
+
+
+def _alq_type(alq_values):
+    """VFPPROD item 7: a lift gas rate, or blank for a table without lift."""
+    return "GRAT" if any(alq_values) else "''"
+
+
 def _vfpprod_axes_to_oilfield(well_type, metric, completion, flo_rates, thp_values,
                               wfr_values, gfr_values, alq_values, datum_depth,
                               pr, pb, rsb):
@@ -547,7 +566,7 @@ def _vfpprod_axes_to_metric(axes, original, well_type):
                       lambda v: [t * PSI_TO_BAR for t in v]),
         wfr=_axis_out(original['wfr'], axes.wfr, wfr_back),
         gfr=_axis_out(original['gfr'], axes.gfr, gfr_back),
-        alq=list(axes.alq),
+        alq=_axis_out(original['alq'], axes.alq, list),
         datum_depth=axes.datum_depth * FT_TO_M,
         pr=axes.pr, pb=original['pb'], rsb=original['rsb'])
 
@@ -587,7 +606,7 @@ def make_vfpprod(
     """ Generates an Eclipse VFPPROD keyword table for production wells.
 
         Computes BHP as a function of flow rate, tubing head pressure,
-        water fraction, gas fraction, and artificial lift quantity using
+        water fraction, gas fraction, and (oil wells) lift gas rate using
         the nodal module VLP correlations.
 
         For gas wells (FIELD): FLO=GAS (Mscf/d), WFR=WGR (stb/Mscf), GFR=OGR (stb/Mscf)
@@ -605,7 +624,10 @@ def make_vfpprod(
                     Gas wells: WGR in stb/Mscf (field) or sm3/sm3 (metric). Oil wells: WCT as fraction (0-1)
         gfr_values: List of gas fraction values. Default provided if None
                     Gas wells: OGR in stb/Mscf (field) or sm3/sm3 (metric). Oil wells: GOR in Mscf/stb (field) or sm3/sm3 (metric)
-        alq_values: List of artificial lift values. Default [0]
+        alq_values: List of lift gas rates (Mscf/d | sm3/d), oil wells only. Default [0]
+                    The lift gas enters at the bottom of the completion, has gravity gsg and does
+                    not dissolve in the oil; gfr_values is the GOR without it. A table with lift gas has
+                    ALQ type GRAT and needs flo_rates above zero
         gas_pvt: Optional GasPVT object
         gsg: Gas specific gravity. Default 0.65
         oil_vis: Condensate viscosity (cP). Default 1.0
@@ -636,9 +658,11 @@ def make_vfpprod(
 
     vlpm = validate_methods(["vlpmethod"], [vlpmethod])
 
+    lift_gas = _lift_gas_rates(well_type == 'gas', flo_rates, alq_values, metric)
     ax, original = _vfpprod_axes_to_oilfield(
         well_type, metric, completion, flo_rates, thp_values, wfr_values,
-        gfr_values, alq_values, datum_depth, pr, pb, rsb)
+        gfr_values, lift_gas, datum_depth, pr, pb, rsb)
+    original['alq'] = alq_values
 
     if len(ax.flo) < 2:
         raise ValueError("flo_rates must contain at least 2 values")

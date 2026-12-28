@@ -406,6 +406,60 @@ def test_vfpprod_gas_basic():
     assert result['gfr_type'] == 'OGR'
     assert np.all(result['bhp'] > 0)
 
+def _lift_gas_table(**kw):
+    from pyrestoolbox.nodal import Completion
+    comp = Completion(tid=2.992, length=8000, tht=100, bht=200)
+    args = dict(table_num=1, completion=comp, well_type='oil', vlpmethod='BB',
+                flo_rates=[500, 2000], thp_values=[200], wfr_values=[0],
+                gfr_values=[0.5], pb=2500, rsb=500, api=35)
+    return simtools.make_vfpprod(**{**args, **kw})
+
+
+@pytest.mark.parametrize('vlpmethod', ['BB', 'HB', 'WG', 'GRAY'])
+def test_vfpprod_lift_gas_adds_to_the_gor(vlpmethod):
+    """1000 Mscf/d of lift gas is 2 Mscf/stb at 500 stb/d and 0.5 at 2000: GOR 0.5 becomes 2.5 and 1.0"""
+    lifted = _lift_gas_table(vlpmethod=vlpmethod, alq_values=[0, 1000])
+    plain = _lift_gas_table(vlpmethod=vlpmethod, gfr_values=[0.5, 1.0, 2.5])
+    bhp, ref = lifted['bhp'][0, 0, 0], plain['bhp'][0, 0, :, 0]
+    np.testing.assert_allclose(bhp[0], ref[0], rtol=1e-12)
+    np.testing.assert_allclose(bhp[1], [ref[2, 0], ref[1, 1]], rtol=1e-12)
+    assert np.all(bhp[1] < bhp[0])
+
+
+def test_vfpprod_lift_gas_keyword():
+    """ALQ type GRAT with lift gas; the header and table without it are as before"""
+    head = lambda r: next(l for l in r['eclipse_string'].split('\n') if 'BHP /' in l).split()
+    assert head(_lift_gas_table(alq_values=[0, 1000]))[6] == 'GRAT'
+    default = _lift_gas_table()
+    assert head(default)[6] == "''"
+    assert _lift_gas_table(alq_values=[0])['eclipse_string'] == default['eclipse_string']
+
+
+def test_vfpprod_lift_gas_metric():
+    """The same lifted well in both unit systems"""
+    from pyrestoolbox.nodal import Completion
+    field = _lift_gas_table(alq_values=[0, 1000])
+    stb, mscf, psi = 0.158987294928, 28.316846592, 0.0689475729
+    comp = Completion(tid=2.992 * 25.4, length=8000 * 0.3048, tht=100 / 1.8 - 32 / 1.8,
+                      bht=200 / 1.8 - 32 / 1.8, metric=True)
+    alq = [0, 1000 * mscf]
+    metric = _lift_gas_table(
+        completion=comp, metric=True, flo_rates=[500 * stb, 2000 * stb], thp_values=[200 * psi],
+        gfr_values=[0.5 * mscf / stb], alq_values=alq, pb=2500 * psi, rsb=500 * mscf / 1000 / stb)
+    np.testing.assert_allclose(metric['bhp'] / psi, field['bhp'], rtol=1e-4)
+    assert metric['alq_values'] == alq
+
+
+@pytest.mark.parametrize('kw', [
+    dict(alq_values=[0, -1]),
+    dict(alq_values=[0, 1000], flo_rates=[0, 500]),
+    dict(alq_values=[0, 1000], well_type='gas', gfr_values=[0]),
+])
+def test_vfpprod_lift_gas_refused(kw):
+    with pytest.raises(ValueError, match='alq_values'):
+        _lift_gas_table(**kw)
+
+
 def test_vfpprod_oil_basic():
     """Generate a small oil VFPPROD table"""
     from pyrestoolbox.nodal import Completion

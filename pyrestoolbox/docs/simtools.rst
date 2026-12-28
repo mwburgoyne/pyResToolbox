@@ -1024,7 +1024,7 @@ For oil wells: FLO=OIL (stb/d, or sm3/d if metric), WFR=WCT (fraction 0-1), GFR=
      - Gas/oil fraction values. Gas wells: OGR (stb/Mscf, or sm3/sm3 if metric). Oil wells: GOR (Mscf/stb, or sm3/sm3 if metric). Default provided if None
    * - alq_values
      - list
-     - Artificial lift values. Default [0]
+     - Lift gas rates (Mscf/d, or sm3/d if metric), oil wells only. The gas enters at the bottom of the completion and has gravity gsg; gfr_values is the GOR without it. The table then has ALQ type GRAT and needs flo_rates above zero. Default [0]
    * - gas_pvt
      - GasPVT
      - Optional GasPVT object for gas wells
@@ -1107,7 +1107,7 @@ For oil wells: FLO=OIL (stb/d, or sm3/d if metric), WFR=WCT (fraction 0-1), GFR=
      - Gas fraction values
    * - 'alq_values'
      - list
-     - Artificial lift values
+     - Lift gas rates
    * - 'bhp'
      - np.ndarray
      - BHP array, shape (NTHP, NWFR, NGFR, NALQ, NFLO)
