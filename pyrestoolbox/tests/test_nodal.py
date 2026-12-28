@@ -1387,6 +1387,40 @@ def test_bb_injection_uses_downhill_holdup():
 
 
 # ---------------------------------------------------------------------------
+# Beggs-Brill holdup order (28 December 2026)
+# ---------------------------------------------------------------------------
+
+def test_bb_holdup_order_by_hand():
+    """Eq. 11 and Table 1 of Beggs and Brill (1973) worked by hand, vertical, N_LV = N_FR = 1.
+
+    lambda 0.3: HL(0) = 0.845 x 0.3^0.5351 = 0.44367, C = 0.7 ln(2.96 x 0.3^0.305) = 0.50258,
+    psi = 1.15037, x 0.924 = 0.47160. lambda 0.7: HL(0) = 0.69819 is below no-slip, so 0.7;
+    C = 0.29292, psi = 1.08764, x 0.924 = 0.70349 (0.76135 with the floor after the factor).
+    """
+    from pyrestoolbox.nodal import nodal as n
+    for lam, expected in ((0.3, 0.47160), (0.7, 0.70349)):
+        hl0 = n._bb_horizontal_holdup(lam, 1.0, n._BB_INTERMITTENT)
+        hl = n._bb_inclination_correction(hl0, lam, 1.0, 1.0, n._BB_INTERMITTENT)
+        assert abs(hl - expected) < 2e-5
+
+
+def test_bb_holdup_continuous_at_the_transition_boundaries():
+    """Holdup at the L2 and L3 lines has no jump, also where HL(0) falls below no-slip."""
+    from pyrestoolbox.nodal import nodal as n
+
+    def holdup(lam, froude):
+        diam, v_m = 0.25, math.sqrt(froude * n._G_FT * 0.25)
+        s = dict(v_m=v_m, diam_ft=diam, lambda_l=lam, injection=False, theta=math.pi / 2,
+                 sigma=20.0, rho_l=50.0, rho_g=5.0, rho_ns=50.0 * lam + 5.0 * (1 - lam),
+                 v_sl=lam * v_m, v_sg=(1 - lam) * v_m, mu_l=1.0, mu_g=0.02, rough_ft=5e-5, p_avg=1000.0)
+        return n._bb_gradient_gas(s)[3]
+
+    for lam in (0.05, 0.3, 0.7, 0.8):
+        for line in (n._BB_L2_A * lam ** n._BB_L2_B, n._BB_L3_A * lam ** n._BB_L3_B):
+            assert abs(holdup(lam, line * (1 + 1e-9)) - holdup(lam, line * (1 - 1e-9))) < 1e-6
+
+
+# ---------------------------------------------------------------------------
 # Vanishing liquid: every VLP method must approach its dry-gas answer
 # continuously (a trace of water moved WG +62, Gray +10, BB up to +197 psi
 # before _LOW_LIQ_LAMBDA), and BHP must not fall as liquid rises from zero.

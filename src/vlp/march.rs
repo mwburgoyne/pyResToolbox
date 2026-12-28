@@ -400,19 +400,8 @@ fn bb_gradient(s: &SegmentState) -> GradParts {
     let froude = s.v_m.powi(2) / (G_FT * s.diam_ft);
     let (pattern, trans_a) = bb_flow_pattern(froude, s.lambda_l);
 
-    let mut hl0 = if pattern == BB_TRANSITION {
-        let hl0_seg = bb_horizontal_holdup(s.lambda_l, froude, BB_SEGREGATED);
-        let hl0_int = bb_horizontal_holdup(s.lambda_l, froude, BB_INTERMITTENT);
-        trans_a * hl0_seg + (1.0 - trans_a) * hl0_int
-    } else {
-        bb_horizontal_holdup(s.lambda_l, froude, pattern)
-    };
-
-    // Injection flows down the tubing: Beggs-Brill's downhill set, no Payne
-    // factor (mirrors Python _bb_gradient_gas)
+    // Injection flows down the tubing: Beggs-Brill's downhill set
     let down = s.injection;
-    let payne = if down { 1.0 } else { BB_PAYNE };
-    hl0 = (hl0 * payne).max(s.lambda_l);
 
     // Liquid velocity number NLV = 1.938 * vsl * (rho_l/sigma)^0.25 with sigma
     // in dyne/cm (Beggs and Brill 1973; same form and units as Hagedorn-Brown)
@@ -422,18 +411,14 @@ fn bb_gradient(s: &SegmentState) -> GradParts {
         0.0
     };
 
+    let holdup = |regime: i32| {
+        let hl0 = bb_horizontal_holdup(s.lambda_l, froude, regime);
+        bb_inclination_correction(hl0, s.lambda_l, n_lv, froude, regime, s.theta, down)
+    };
     let hl_theta = if pattern == BB_TRANSITION {
-        let hl_seg = bb_inclination_correction(
-            bb_horizontal_holdup(s.lambda_l, froude, BB_SEGREGATED) * payne,
-            s.lambda_l, n_lv, froude, BB_SEGREGATED, s.theta, down,
-        );
-        let hl_int = bb_inclination_correction(
-            bb_horizontal_holdup(s.lambda_l, froude, BB_INTERMITTENT) * payne,
-            s.lambda_l, n_lv, froude, BB_INTERMITTENT, s.theta, down,
-        );
-        trans_a * hl_seg + (1.0 - trans_a) * hl_int
+        trans_a * holdup(BB_SEGREGATED) + (1.0 - trans_a) * holdup(BB_INTERMITTENT)
     } else {
-        bb_inclination_correction(hl0, s.lambda_l, n_lv, froude, pattern, s.theta, down)
+        holdup(pattern)
     };
 
     let hl_theta = clamp(hl_theta, if down { 0.0 } else { s.lambda_l }, 1.0);

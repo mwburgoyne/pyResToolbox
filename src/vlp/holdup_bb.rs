@@ -71,7 +71,9 @@ pub fn bb_horizontal_holdup(lambda_l: f64, froude: f64, pattern: i32) -> f64 {
     hl0.max(lambda_l)
 }
 
-/// BB inclination correction.
+/// Holdup at an angle (Eq. 11 and Table 1) from the horizontal holdup, which is
+/// already at or above no-slip. Uphill the 0.924 factor applies to the corrected
+/// holdup, held between no-slip and 1. Mirrors Python _bb_inclination_correction.
 pub fn bb_inclination_correction(
     hl0: f64, lambda_l: f64, n_lv: f64, froude: f64,
     pattern: i32, theta: f64, downhill: bool,
@@ -79,6 +81,7 @@ pub fn bb_inclination_correction(
     if lambda_l <= 0.0 || lambda_l >= 1.0 {
         return hl0;
     }
+    let payne = if downhill { 1.0 } else { BB_PAYNE };
     // Downhill (injection): single C set for all patterns, negative angle,
     // bounded to [0, 1] only (Eq. 11). Mirrors Python _bb_inclination_correction.
     let theta = if downhill { -theta.abs() } else { theta };
@@ -89,7 +92,7 @@ pub fn bb_inclination_correction(
     } else if pattern == BB_INTERMITTENT {
         BB_IC_INT
     } else {
-        return hl0; // Distributed or Transition - no correction
+        return (payne * hl0).max(lambda_l); // distributed: C = 0
     };
 
     let arg = e_p * lambda_l.powf(f_p)
@@ -103,7 +106,7 @@ pub fn bb_inclination_correction(
     c_corr = c_corr.max(0.0);
     let sin18 = (1.8 * theta).sin();
     let psi = 1.0 + c_corr * (sin18 - 0.333 * sin18.powi(3));
-    clamp(hl0 * psi, if downhill { 0.0 } else { lambda_l }, 1.0)
+    clamp(payne * hl0 * psi, if downhill { 0.0 } else { lambda_l }, 1.0)
 }
 
 /// BB two-phase friction multiplier.
