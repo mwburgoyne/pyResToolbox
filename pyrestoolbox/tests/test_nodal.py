@@ -601,6 +601,20 @@ def test_operating_point_two_crossings_beside_a_third():
             assert abs(x['bhp'] - y['bhp']) < 0.01
 
 
+def test_operating_point_three_crossings_in_one_interval():
+    """All three crossings between two points of the scan, which shows one change of sign."""
+    kw = dict(vlpmethod='HB', well_type='oil', gor=343, wc=0.404, api=35, gsg=0.75, sgsp=0.75,
+              pb=2623, rsb=628, bo=1.2, uo=1.0)
+    c = Completion(tid=1.995, length=5510, tht=90, bht=173, rough=0.0006)
+    r = Reservoir(pr=2596, degf=173, k=41.5, h=50, re=1500, rw=0.35)
+    fine = operating_point(479, c, r, n_points=400, **kw)
+    res = operating_point(479, c, r, **kw)
+    assert [x['stable'] for x in res['crossings']] == [True, False, True]
+    assert abs(res['rate'] - 264.2) < 0.5 and abs(res['bhp'] - 2498.1) < 0.5
+    for x, y in zip(res['crossings'], fine['crossings']):
+        assert abs(x['bhp'] - y['bhp']) < 0.05
+
+
 def test_operating_point_without_a_crossing_warns():
     with pytest.warns(RuntimeWarning, match='does not flow at this wellhead pressure'):
         res = _well_with_a_narrow_window(2650)
@@ -618,6 +632,9 @@ def test_crossings_python_and_compiled_take_the_same_steps():
         (lambda x: x - 200, None, [(200, False)]),
         (lambda x: (540 - x if x < 580 else x - 620 if x < 660 else 0.2 * (860 - x)), None,
          [(540, True), (620, False), (860, True)]),
+        # three between 400 and 500
+        (lambda x: 420 - x if x < 440 else x - 460 if x < 470 else 0.5 * (490 - x), None,
+         [(420, True), (460, False), (490, True)]),
         (lambda x: 1099 - x, (1099.9, 1100.0), [(1099, True)]),
         (lambda x: float('nan') if x < 150 else (x - 240) * (x - 260), None,
          [(240, True), (260, False)]),

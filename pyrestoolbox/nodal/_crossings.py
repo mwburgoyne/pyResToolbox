@@ -2,11 +2,12 @@
 twice between two of the points included. Pure Python twin of src/crossings.rs; the
 two take the same steps.
 
-The scan gives the changes of sign. Where it comes close to zero without one, or bends on
-the way to one, the least distance is searched, as the curves may cross and cross back there. Both searches are
-those of R. P. Brent, Algorithms for Minimization without Derivatives, Prentice-Hall,
-1973 (chapters 4 and 5). A step of the function through zero ends in a bracket at the
-step.
+The scan gives the changes of sign. Between two points where the slope of the scan leaves
+room for the curves to cross and cross back, more points are taken, and where the scan
+comes close to zero the least distance is searched. Least distance and roots are searched
+by the methods of R. P. Brent, Algorithms for Minimization without Derivatives,
+Prentice-Hall, 1973 (chapters 4 and 5). A step of the function through zero ends in a
+bracket at the step.
 """
 import math
 
@@ -18,6 +19,8 @@ _XTOL = 1e-5        # width of the bracket and distance from zero at which a roo
 _FTOL = 1e-4
 _MIN_TOL = 0.05     # width to which a least distance is searched
 _TAIL = 4           # points added between the last scanned one and the limit
+_ROOM = 0.2         # share of the farthest reach beyond zero that is let go
+_NARROW = 0.2       # share of a step of the scan below which nothing more is looked for
 _GOLD = 0.381966011250105
 _EPS = 2.220446049250313e-16
 
@@ -42,14 +45,65 @@ def _crossings_py(scan, beyond, f):
     if points and beyond is not None:
         limit, end = beyond
         points += [(x, float(f(x))) for x in _tail(points[-1][0], limit, end)]
-    found = []
-    for w in zip(points, points[1:], points[2:]):
-        found += [_sign_change(*w, f), _bend(*w, f), _bend(*w[::-1], f)]
-    points = sorted(points + [p for p in found if p is not None], key=lambda p: p[0])
-    changes = [(p, q) for p, q in zip(points, points[1:])
-               if not (math.isnan(p[1]) or math.isnan(q[1])) and (p[1] >= 0) != (q[1] >= 0)]
-    roots = [(_root(p, q, f), p[1] >= 0, k) for k, (p, q) in enumerate(changes)]
-    return [r for r in roots if r[0] is not None]
+    slopes = [abs((q[1] - p[1]) / (q[0] - p[0])) for p, q in zip(points, points[1:])]
+    changes = []
+    for i, (p, q) in enumerate(zip(points, points[1:])):
+        steep = max((s for s in slopes[max(i - 1, 0):i + 2] if not math.isnan(s)), default=math.nan)
+        _between(p, q, steep, _NARROW * (q[0] - p[0]), f, changes)
+    # The least distance around a point nearer to zero than its neighbours, where nothing
+    # was found on either side of it
+    for left, mid, right in zip(points, points[1:], points[2:]):
+        if any(left[0] <= c[0] <= right[0] for c in changes):
+            continue
+        m = _sign_change(left, mid, right, f)
+        if m is not None:
+            a, b = (left, mid) if m[0] < mid[0] else (mid, right)
+            _between(a, m, math.nan, 0.0, f, changes)
+            _between(m, b, math.nan, 0.0, f, changes)
+    changes.sort(key=lambda c: c[0])
+    return [(root, falling, k) for k, (_, root, falling) in enumerate(changes) if root is not None]
+
+
+def _leave_room(steep, narrow, width, a, b):
+    """Whether a function no steeper than steep could reach zero and come back between two
+    points of one sign: only where the distances of the two from zero leave room for it
+    (S. A. Piyavskii, USSR Comp. Math. Math. Phys. 12(4), 1972; B. O. Shubert, SIAM J.
+    Numer. Anal. 9(3), 1972)."""
+    return width > narrow and abs(a) + abs(b) < (1.0 - _ROOM) * steep * width
+
+
+def _between(p, q, steep, narrow, f, out):
+    """Adds every change of sign found between two points to out as (place, root or None,
+    falling). steep is the steepest slope of the scan here and next to here; nothing more
+    is looked for in less than narrow."""
+    if math.isnan(p[1]) or math.isnan(q[1]):
+        return
+    up = p[1] >= 0
+    if up == (q[1] >= 0):
+        if _leave_room(steep, narrow, q[0] - p[0], p[1], q[1]):
+            # The value where it could go farthest beyond zero
+            x = (p[0] + q[0]) / 2.0 + (abs(p[1]) - abs(q[1])) / (2.0 * steep)
+            m = (x, float(f(x)))
+            _between(p, m, steep, narrow, f, out)
+            _between(m, q, steep, narrow, f, out)
+        return
+    x = _root(p, q, f)
+    if x is None:
+        out.append(((p[0] + q[0]) / 2.0, None, up))
+        return
+    # The change may be one of three: the sign beside the root tells which
+    falling = up
+    if _leave_room(steep, narrow, x - p[0], p[1], 0.0) and x - p[0] > 2.0 * _MIN_TOL:
+        m = (x - _MIN_TOL, float(f(x - _MIN_TOL)))
+        if not math.isnan(m[1]):
+            falling = m[1] >= 0
+            _between(p, m, steep, narrow, f, out)
+    if _leave_room(steep, narrow, q[0] - x, 0.0, q[1]) and q[0] - x > 2.0 * _MIN_TOL:
+        m = (x + _MIN_TOL, float(f(x + _MIN_TOL)))
+        if not math.isnan(m[1]):
+            falling = m[1] < 0
+            _between(m, q, steep, narrow, f, out)
+    out.append((x, x, falling))
 
 
 def _tail(last, limit, end):
@@ -112,26 +166,6 @@ def _sign_change(left, mid, right, f):
             elif new[1] <= third[1] or third[0] in (best[0], second[0]):
                 third = new
     return None
-
-
-def _bend(before, near, far, f):
-    """A point of the other sign between near and far, which have one sign, where f heads
-    for zero from before to near and would be there ahead of far, but far is nearer to zero
-    without a change of sign: f bends in between, and may have turned back from beyond
-    zero. One value at the place where the line reaches zero tells whether a least distance
-    is to be searched."""
-    up = near[1] >= 0
-    if (any(math.isnan(p[1]) or (p[1] >= 0) != up for p in (before, near, far))
-            or not abs(far[1]) < abs(near[1]) < abs(before[1])):
-        return None
-    x = near[0] - near[1] * (near[0] - before[0]) / (near[1] - before[1])
-    left, right = sorted((near, far), key=lambda p: p[0])
-    if not left[0] < x < right[0]:
-        return None
-    v = float(f(x))
-    if not math.isnan(v) and (v >= 0) != up:
-        return x, v
-    return _sign_change(left, (x, v), right, f)
 
 
 def _interpolated(a, b, c, half, before, tol):

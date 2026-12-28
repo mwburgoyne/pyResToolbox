@@ -1,8 +1,9 @@
 //! Every root of a function that is known at scanned points: where two curves cross, twice between two of the points included.
 //!
-//! The scan gives the changes of sign. Where it comes close to zero without one, or bends on the way to one, the least distance is
-//! searched, as the curves may cross and cross back there. Both searches are those of R. P. Brent, Algorithms for Minimization without Derivatives, Prentice-Hall, 1973
-//! (chapters 4 and 5). A step of the function through zero ends in a bracket at the step.
+//! The scan gives the changes of sign. Between two points where the slope of the scan leaves room for the curves to cross and cross back,
+//! more points are taken, and where the scan comes close to zero the least distance is searched. Least distance and roots are searched by
+//! the methods of R. P. Brent, Algorithms for Minimization without Derivatives, Prentice-Hall, 1973 (chapters 4 and 5). A step of the
+//! function through zero ends in a bracket at the step.
 
 use pyo3::prelude::*;
 
@@ -13,6 +14,10 @@ const FTOL: f64 = 1e-4;
 const MIN_TOL: f64 = 0.05;
 /// Points added between the last scanned one and the limit.
 const TAIL: i32 = 4;
+/// Share of the farthest reach beyond zero that is let go, and the width, as a share of the step of the scan, below which nothing more is
+/// looked for: they weigh the crossings lost against the values taken.
+const ROOM: f64 = 0.2;
+const NARROW: f64 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Root {
@@ -46,27 +51,95 @@ pub fn crossings<E>(scan: &[(f64, f64)], beyond: Option<(f64, f64)>, mut f: impl
             points.push((x, f(x)?));
         }
     }
-    let mut found = Vec::new();
+    let slope = |i: usize| -> f64 {
+        match (points.get(i), points.get(i + 1)) {
+            (Some(p), Some(q)) => ((q.1 - p.1) / (q.0 - p.0)).abs(),
+            _ => f64::NAN,
+        }
+    };
+    // f64::max leaves NaN out
+    let steep = |i: usize| slope(i).max(slope(i + 1)).max(if i > 0 { slope(i - 1) } else { f64::NAN });
+    let mut changes = Vec::new();
+    for (i, w) in points.windows(2).enumerate() {
+        let limits = Limits { steep: steep(i), narrow: NARROW * (w[1].0 - w[0].0) };
+        between(w[0], w[1], &limits, &mut f, &mut changes)?;
+    }
+    // The least distance around a point nearer to zero than its neighbours, where nothing was found on either side of it
     for w in points.windows(3) {
-        if let Some(p) = sign_change(w[0], w[1], w[2], &mut f)? {
-            found.push(p);
+        if changes.iter().any(|c| c.at >= w[0].0 && c.at <= w[2].0) {
+            continue;
         }
-        for (before, near, far) in [(w[0], w[1], w[2]), (w[2], w[1], w[0])] {
-            if let Some(p) = bend(before, near, far, &mut f)? {
-                found.push(p);
-            }
-        }
-    }
-    points.extend(found);
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out = Vec::new();
-    let changes = points.windows(2).filter(|w| !w[0].1.is_nan() && !w[1].1.is_nan() && positive(w[0].1) != positive(w[1].1));
-    for (index, w) in changes.enumerate() {
-        if let Some(x) = root(w[0], w[1], &mut f)? {
-            out.push(Root { x, falling: positive(w[0].1), index });
+        if let Some(m) = sign_change(w[0], w[1], w[2], &mut f)? {
+            let (a, b) = if m.0 < w[1].0 { (w[0], w[1]) } else { (w[1], w[2]) };
+            let done = Limits { steep: f64::NAN, narrow: 0.0 };
+            between(a, m, &done, &mut f, &mut changes)?;
+            between(m, b, &done, &mut f, &mut changes)?;
         }
     }
-    Ok(out)
+    changes.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let roots = changes.iter().enumerate().filter_map(|(index, c)| c.root.map(|x| Root { x, falling: c.falling, index }));
+    Ok(roots.collect())
+}
+
+struct Change {
+    at: f64,
+    root: Option<f64>,
+    falling: bool,
+}
+
+struct Limits {
+    /// Steepest slope of the scan here and next to here.
+    steep: f64,
+    /// Width below which nothing more is looked for.
+    narrow: f64,
+}
+
+impl Limits {
+    /// Whether a function no steeper than `steep` could reach zero and come back between two points of one sign: only where the distances of
+    /// the two from zero leave room for it (S. A. Piyavskii, USSR Comp. Math. Math. Phys. 12(4), 1972; B. O. Shubert, SIAM J. Numer. Anal.
+    /// 9(3), 1972).
+    fn leave_room(&self, width: f64, a: f64, b: f64) -> bool {
+        width > self.narrow && self.steep.is_finite() && a.abs() + b.abs() < (1.0 - ROOM) * self.steep * width
+    }
+}
+
+/// Every change of sign found between two points.
+fn between<E>(p: (f64, f64), q: (f64, f64), l: &Limits, f: &mut impl FnMut(f64) -> Result<f64, E>, out: &mut Vec<Change>) -> Result<(), E> {
+    if p.1.is_nan() || q.1.is_nan() {
+        return Ok(());
+    }
+    if positive(p.1) == positive(q.1) {
+        if !l.leave_room(q.0 - p.0, p.1, q.1) {
+            return Ok(());
+        }
+        // The value where it could go farthest beyond zero
+        let x = (p.0 + q.0) / 2.0 + (p.1.abs() - q.1.abs()) / (2.0 * l.steep);
+        let m = (x, f(x)?);
+        between(p, m, l, f, out)?;
+        return between(m, q, l, f, out);
+    }
+    let Some(x) = root(p, q, f)? else {
+        out.push(Change { at: (p.0 + q.0) / 2.0, root: None, falling: positive(p.1) });
+        return Ok(());
+    };
+    // The change may be one of three: the sign beside the root tells which
+    let mut falling = positive(p.1);
+    if l.leave_room(x - p.0, p.1, 0.0) && x - p.0 > 2.0 * MIN_TOL {
+        let m = (x - MIN_TOL, f(x - MIN_TOL)?);
+        if !m.1.is_nan() {
+            falling = positive(m.1);
+            between(p, m, l, f, out)?;
+        }
+    }
+    if l.leave_room(q.0 - x, 0.0, q.1) && q.0 - x > 2.0 * MIN_TOL {
+        let m = (x + MIN_TOL, f(x + MIN_TOL)?);
+        if !m.1.is_nan() {
+            falling = !positive(m.1);
+            between(m, q, l, f, out)?;
+        }
+    }
+    out.push(Change { at: x, root: Some(x), falling });
+    Ok(())
 }
 
 /// A point between `left` and `right` with the other sign, where `mid` is no farther from zero than they are and all have one sign.
@@ -125,26 +198,6 @@ fn sign_change<E>(left: (f64, f64), mid: (f64, f64), right: (f64, f64), f: &mut 
         }
     }
     Ok(None)
-}
-
-/// A point of the other sign between `near` and `far`, which have one sign, where the function heads for zero from `before` to `near`
-/// and would be there ahead of `far`, but `far` is nearer to zero without a change of sign: the function bends in between, and may have
-/// turned back from beyond zero. One value at the place where the line reaches zero tells whether a least distance is to be searched.
-fn bend<E>(before: (f64, f64), near: (f64, f64), far: (f64, f64), f: &mut impl FnMut(f64) -> Result<f64, E>) -> Result<Option<(f64, f64)>, E> {
-    let up = positive(near.1);
-    if [before.1, near.1, far.1].iter().any(|v| v.is_nan() || positive(*v) != up) || far.1.abs() >= near.1.abs() || near.1.abs() >= before.1.abs() {
-        return Ok(None);
-    }
-    let x = near.0 - near.1 * (near.0 - before.0) / (near.1 - before.1);
-    let (left, right) = if near.0 < far.0 { (near, far) } else { (far, near) };
-    if !(x > left.0 && x < right.0) {
-        return Ok(None);
-    }
-    let v = f(x)?;
-    if !v.is_nan() && positive(v) != up {
-        return Ok(Some((x, v)));
-    }
-    sign_change(left, (x, v), right, f)
 }
 
 /// The root between two points of different sign by Brent's method; none where f has no value on the way.
@@ -246,6 +299,17 @@ mod tests {
         // A bend without a root takes one value more
         let (r, n) = all(|x| if x < 250.0 { 300.0 - x } else { 50.0 * (1000.0 - x) / 750.0 + 1.0 }, &xs, None);
         assert!(r.is_empty() && n < 30, "{r:?} {n}");
+    }
+
+    #[test]
+    fn three_roots_in_one_interval() {
+        let f = |x: f64| if x < 440.0 { 420.0 - x } else if x < 470.0 { x - 460.0 } else { 0.5 * (490.0 - x) };
+        let xs: Vec<f64> = (0..11).map(|i| 100.0 * i as f64).collect();
+        for s in [1.0, -1.0] {
+            let (r, n) = all(|x| s * f(x), &xs, None);
+            assert!(r.len() == 3 && [420.0, 460.0, 490.0].iter().zip(&r).all(|(x, r)| (r.x - x).abs() < 1e-3) && n < 60, "{r:?} {n}");
+            assert_eq!(r.iter().map(|r| (r.falling, r.index)).collect::<Vec<_>>(), [(s > 0.0, 0), (s < 0.0, 1), (s > 0.0, 2)]);
+        }
     }
 
     #[test]
