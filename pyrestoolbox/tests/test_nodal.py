@@ -1387,7 +1387,7 @@ def test_bb_injection_uses_downhill_holdup():
 
 
 # ---------------------------------------------------------------------------
-# Beggs-Brill holdup order (28 December 2026)
+# Oil stream mass balance and Beggs-Brill holdup order (28 December 2026)
 # ---------------------------------------------------------------------------
 
 def test_bb_holdup_order_by_hand():
@@ -1418,6 +1418,48 @@ def test_bb_holdup_continuous_at_the_transition_boundaries():
     for lam in (0.05, 0.3, 0.7, 0.8):
         for line in (n._BB_L2_A * lam ** n._BB_L2_B, n._BB_L3_A * lam ** n._BB_L3_B):
             assert abs(holdup(lam, line * (1 + 1e-9)) - holdup(lam, line * (1 - 1e-9))) < 1e-6
+
+
+@pytest.mark.parametrize('method', ['HB', 'WG', 'GRAY', 'BB'])
+def test_oil_holds_no_more_gas_than_the_stream_brings(method):
+    """All gas in solution: the well equals one whose own bubble point has the stream's GOR.
+
+    At 150 degF Velarde's Rs reaches 200 scf/STB at pb200 for the oil of 500 scf/STB
+    at 2500 psia. Above it both descriptions are the same undersaturated oil.
+    """
+    pb200 = 2500.0
+    lo, hi = 14.7, 2500.0
+    for _ in range(80):
+        pb200 = 0.5 * (lo + hi)
+        if oil_rs(35, 150, 0.65, pb200, pb=2500, rsb=500, rsmethod='VELAR') < 200:
+            lo = pb200
+        else:
+            hi = pb200
+    comp = Completion(tid=2.992, length=5000, tht=150, bht=150)
+    kw = dict(thp=2600, completion=comp, vlpmethod=method, well_type='oil', qt_stbpd=1000,
+              gor=200, wc=0, api=35, gsg=0.65, sgsp=0.65)
+    lean = fbhp(pb=2500, rsb=500, **kw)
+    assert abs(lean - fbhp(pb=pb200, rsb=200, **kw)) < 0.01
+    # and it is heavier than the oil that carries 500 scf/STB
+    assert lean > fbhp(pb=2500, rsb=500, **{**kw, 'gor': 500}) + 50
+
+
+@pytest.mark.parametrize('method', ['HB', 'WG', 'GRAY', 'BB'])
+def test_oil_water_column_is_mass_over_volume(method):
+    """Slow oil-water flow above the bubble point: gravity is total mass over total volume.
+
+    Per STB of oil at water cut 0.5: mass = 350.51 (0.84985 + 1.07) + 0.0764 x 0.65 x 500 lb.
+    Volume = (oil mass / oil density) + 5.6146 ft3 of water, the density from oil_deno.
+    """
+    comp = Completion(tid=2.992, length=100, tht=150, bht=150)
+    p = 4000.0
+    out = fbhp(thp=p, completion=comp, vlpmethod=method, well_type='oil', qt_stbpd=200, gor=500, wc=0.5,
+               api=35, gsg=0.65, sgsp=0.65, pb=2500, rsb=500, wsg=1.07, return_profile=True)
+    m_oil = 350.51 * 0.84985 + 0.0764 * 0.65 * 500
+    rho_oil = oil_deno(p=p + 20, degf=150, rs=500, rsb=500, sg_g=0.65, sg_sp=0.65, pb=2500, api=35)
+    volume = m_oil / rho_oil + 5.6146
+    expected = (m_oil + 350.51 * 1.07) / volume * 100 / 144
+    assert abs(sum(out['dp_gravity']) - expected) < 0.02
 
 
 # ---------------------------------------------------------------------------

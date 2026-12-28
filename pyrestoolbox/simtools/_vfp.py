@@ -236,7 +236,8 @@ def _sweep_vfpinj_bhp(completion, vlpm, flo_type, thp_values, flo_rates,
                         thp=thp, completion=completion,
                         vlpmethod=vlpm, well_type='oil',
                         oil_pvt=oil_pvt,
-                        qt_stbpd=flo, gor=0, wc=0,
+                        # the injected oil brings its solution gas
+                        qt_stbpd=flo, gor=oil_pvt.rsb if oil_pvt is not None else rsb, wc=0,
                         wsg=wsg, gsg=gsg, injection=True,
                         pb=pb, rsb=rsb, sgsp=sgsp, api=api)
                 bhp_array[it, iflo] = bhp_val

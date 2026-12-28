@@ -468,7 +468,7 @@ Returns flowing bottom hole pressure (psia, or barsa if metric=True) using the s
      - Total liquid rate (STB/d, or sm3/d if metric=True). Oil wells only
    * - gor
      - float
-     - Gas-oil ratio (scf/STB, or sm3/sm3 if metric=True). Oil wells only
+     - Producing gas-oil ratio, all gas of the stream (scf/STB, or sm3/sm3 if metric=True). Below rsb the oil holds only this much. Oil wells only
    * - wc
      - float
      - Water cut (fraction 0-1). Oil wells only

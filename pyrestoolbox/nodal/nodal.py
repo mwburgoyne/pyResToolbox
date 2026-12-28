@@ -994,14 +994,57 @@ def _velarde_rs(sgsp, api, temp_f, pb, rsb, press_psia):
     """Velarde (1997) solution GOR vs pressure (scf/STB)."""
     if press_psia >= pb:
         return rsb
+    a1, a2, a3 = _velarde_coefs(sgsp, api, temp_f, pb)
+    prr = max((press_psia - 14.7) / max(pb - 14.7, 0.1), 0.0)
+    return (a1 * prr ** a2 + (1.0 - a1) * prr ** a3) * rsb
+
+
+def _velarde_coefs(sgsp, api, temp_f, pb):
     a1 = (0.000000973 * sgsp ** 1.672608 * api ** 0.92987 *
           temp_f ** 0.247235 * max(pb - 14.7, 0.1) ** 1.056052)
     a2 = (0.022339 * sgsp ** (-1.004750) * api ** 0.337711 *
           temp_f ** 0.132795 * max(pb - 14.7, 0.1) ** 0.302065)
     a3 = (0.725167 * sgsp ** (-1.485480) * api ** (-0.164741) *
           temp_f ** (-0.09133) * max(pb - 14.7, 0.1) ** 0.047094)
-    prr = max((press_psia - 14.7) / max(pb - 14.7, 0.1), 0.0)
-    return (a1 * prr ** a2 + (1.0 - a1) * prr ** a3) * rsb
+    return a1, a2, a3
+
+
+def _velarde_saturation_pressure(sgsp, api, temp_f, pb, rsb, rs):
+    """Pressure (psia) at which Velarde's solution GOR is rs, for 0 < rs < rsb.
+
+    Newton on ln(Rs/Rsb) against ln(reduced pressure), an increasing convex
+    function whose slope lies between the two exponents.
+    """
+    a1, a2, a3 = _velarde_coefs(sgsp, api, temp_f, pb)
+    target = math.log(rs / rsb)
+    x = target / a3
+    for _ in range(50):
+        t2 = a1 * math.exp(a2 * x)
+        t3 = (1.0 - a1) * math.exp(a3 * x)
+        dx = (math.log(t2 + t3) - target) * (t2 + t3) / (a2 * t2 + a3 * t3)
+        x -= dx
+        if abs(dx) < 1e-13:
+            break
+    return 14.7 + max(pb - 14.7, 0.1) * math.exp(x)
+
+
+def _oil_in_stream(p, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac):
+    """Solution GOR, density (lb/ft3) and viscosity (cP) of the oil in a stream of given GOR.
+
+    The oil cannot hold more gas than the stream brings. Where Rs(p) would
+    exceed the GOR all gas is dissolved, and the oil is undersaturated above
+    the pressure at which Rs equals the GOR.
+    """
+    rs = _velarde_rs(sgsp, api, temp_f, pb, rsb / rsb_scale, p) * rsb_scale
+    if rs > gor:
+        rs = max(gor, 1e-6)  # gas-free oil keeps the compressibility of its limit
+        pb = _velarde_saturation_pressure(sgsp, api, temp_f, pb, rsb, rs)
+        rsb = rs
+    osg = 141.5 / (api + 131.5)
+    rho = _oil_density_mccain(rs, sgsp, osg, min(p, pb), temp_f)
+    rho *= _undersaturated_compression(api, sgsp, pb, p, rsb, temp_f)
+    vis = _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac)
+    return rs, rho, vis
 
 
 def _oil_density_mccain(rs, sgsp, sgsto, press_psia, temp_f):
@@ -1855,7 +1898,6 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
     qo = qt_stbpd * (1.0 - wc)
     qw = qt_stbpd * wc
     osg = 141.5 / (api + 131.5)
-    rsb_for_calc = rsb / rsb_scale
     m_nacl = _nacl_molality_from_wsg(wsg)
 
     diam_ft = tid / 12.0
@@ -1864,15 +1906,10 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
 
     def grad(p_avg, temp_f):
         temp_r = temp_f + 459.67
-        rs_local = _velarde_rs(sgsp, api, temp_f, pb, rsb_for_calc, p_avg) * rsb_scale
+        rs_local, rho_oil, oil_vis_seg = _oil_in_stream(
+            p_avg, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac)
         free_gas = max(gor - rs_local, 0.0)
         qg_mmscfd = max(free_gas * qo / 1e6, 1e-9)
-
-        oil_vis_seg = _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p_avg,
-                                          vis_frac, rsb_frac)
-        rho_oil = _oil_density_mccain(rs_local, sgsp, osg,
-                                       min(p_avg, pb), temp_f)
-        rho_oil *= _undersaturated_compression(api, sgsp, pb, p_avg, rsb, temp_f)
 
         zee = _z_factor(gsg, temp_f, p_avg, tc=tc, pc=pc)
         mu_g = _gas_viscosity(gsg, temp_f, p_avg, z=zee, tc=tc, pc=pc)
@@ -1891,7 +1928,8 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
 
         ql = qo + qw
         rho_w = wsg * _RHO_FW
-        rho_l = (qo * rho_oil + qw * rho_w) / ql if ql > 0 else rho_oil
+        # In-situ liquid volume is that of the live oil plus that of the water
+        rho_l = mflow_l / (mflow_o / rho_oil + mflow_w / rho_w)
 
         v_sg = (mflow_g / max(rho_g, 1e-10)) / area
         v_sl = (mflow_l / max(rho_l, 1e-10)) / area
@@ -2317,7 +2355,7 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
 
         Oil well parameters:
             qt_stbpd: Total liquid rate (STB/d | sm3/d)
-            gor: Gas-oil ratio (scf/STB | sm3/sm3)
+            gor: Producing gas-oil ratio, all gas of the stream (scf/STB | sm3/sm3). Below rsb the oil holds only this much
             wc: Water cut (fraction 0-1)
 
         Common parameters:

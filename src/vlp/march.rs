@@ -654,7 +654,6 @@ fn segment_march_oil(
     let qo = qt_stbpd * (1.0 - wc);
     let qw = qt_stbpd * wc;
     let osg = 141.5 / (api + 131.5);
-    let rsb_for_calc = rsb / rsb_scale;
     let m_nacl = nacl_molality_from_wsg(wsg);
 
     let diam_ft = tid / 12.0;
@@ -663,14 +662,11 @@ fn segment_march_oil(
 
     let mut grad = |p_avg: f64, temp_f: f64| -> Result<Composed, String> {
         let temp_r = temp_f + 459.67;
-        let rs_local = velarde_rs(sgsp, api, temp_f, pb, rsb_for_calc, p_avg) * rsb_scale;
+        let (rs_local, rho_oil, oil_vis_seg) = oil_in_stream(
+            p_avg, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac,
+        );
         let free_gas = (gor - rs_local).max(0.0);
         let qg_mmscfd = (free_gas * qo / 1e6).max(1e-9);
-
-        let oil_vis_seg =
-            oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p_avg, vis_frac, rsb_frac);
-        let rho_oil = oil_density_mccain(rs_local, sgsp, osg, p_avg.min(pb), temp_f)
-            * undersaturated_compression(api, sgsp, pb, p_avg, rsb, temp_f);
 
         let zee = z_factor(gsg, temp_f, p_avg, tc, pc);
         let mu_g = gas_viscosity(gsg, temp_f, p_avg, zee, tc, pc);
@@ -687,13 +683,8 @@ fn segment_march_oil(
 
         let ql = qo + qw;
         let rho_w = wsg * RHO_FW;
-        // Liquid mixture density uses the live-oil (McCain) density for the
-        // oil fraction - matches Python _segment_march_oil
-        let rho_l = if ql > 0.0 {
-            (qo * rho_oil + qw * rho_w) / ql
-        } else {
-            rho_oil
-        };
+        // In-situ liquid volume is that of the live oil plus that of the water
+        let rho_l = mflow_l / (mflow_o / rho_oil + mflow_w / rho_w);
 
         let v_sg = (mflow_g / rho_g.max(1e-10)) / area;
         let v_sl = (mflow_l / rho_l.max(1e-10)) / area;

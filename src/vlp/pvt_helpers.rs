@@ -155,6 +155,12 @@ pub fn velarde_rs(sgsp: f64, api: f64, temp_f: f64, pb: f64, rsb: f64, press_psi
     if press_psia >= pb {
         return rsb;
     }
+    let (a1, a2, a3) = velarde_coefs(sgsp, api, temp_f, pb);
+    let prr = ((press_psia - 14.7) / (pb - 14.7_f64).max(0.1)).max(0.0);
+    (a1 * prr.powf(a2) + (1.0 - a1) * prr.powf(a3)) * rsb
+}
+
+fn velarde_coefs(sgsp: f64, api: f64, temp_f: f64, pb: f64) -> (f64, f64, f64) {
     let pb_diff = (pb - 14.7_f64).max(0.1);
     let a1 = 0.000000973 * sgsp.powf(1.672608) * api.powf(0.92987)
         * temp_f.powf(0.247235) * pb_diff.powf(1.056052);
@@ -162,8 +168,47 @@ pub fn velarde_rs(sgsp: f64, api: f64, temp_f: f64, pb: f64, rsb: f64, press_psi
         * temp_f.powf(0.132795) * pb_diff.powf(0.302065);
     let a3 = 0.725167 * sgsp.powf(-1.485480) * api.powf(-0.164741)
         * temp_f.powf(-0.09133) * pb_diff.powf(0.047094);
-    let prr = ((press_psia - 14.7) / pb_diff).max(0.0);
-    (a1 * prr.powf(a2) + (1.0 - a1) * prr.powf(a3)) * rsb
+    (a1, a2, a3)
+}
+
+/// Pressure (psia) at which Velarde's solution GOR is rs, for 0 < rs < rsb.
+/// Mirrors Python _velarde_saturation_pressure.
+fn velarde_saturation_pressure(sgsp: f64, api: f64, temp_f: f64, pb: f64, rsb: f64, rs: f64) -> f64 {
+    let (a1, a2, a3) = velarde_coefs(sgsp, api, temp_f, pb);
+    let target = (rs / rsb).ln();
+    let mut x = target / a3;
+    for _ in 0..50 {
+        let t2 = a1 * (a2 * x).exp();
+        let t3 = (1.0 - a1) * (a3 * x).exp();
+        let dx = ((t2 + t3).ln() - target) * (t2 + t3) / (a2 * t2 + a3 * t3);
+        x -= dx;
+        if dx.abs() < 1e-13 {
+            break;
+        }
+    }
+    14.7 + (pb - 14.7).max(0.1) * x.exp()
+}
+
+/// Solution GOR, density (lb/ft3) and viscosity (cP) of the oil in a stream of
+/// given GOR: Rs is at most the GOR, and the oil is undersaturated above the
+/// pressure at which they are equal. Mirrors Python _oil_in_stream.
+#[allow(clippy::too_many_arguments)]
+pub fn oil_in_stream(
+    p: f64, temp_f: f64, gor: f64, api: f64, sgsp: f64, pb: f64, rsb: f64,
+    rsb_scale: f64, vis_frac: f64, rsb_frac: f64,
+) -> (f64, f64, f64) {
+    let (mut pb, mut rsb) = (pb, rsb);
+    let mut rs = velarde_rs(sgsp, api, temp_f, pb, rsb / rsb_scale, p) * rsb_scale;
+    if rs > gor {
+        rs = gor.max(1e-6); // gas-free oil keeps the compressibility of its limit
+        pb = velarde_saturation_pressure(sgsp, api, temp_f, pb, rsb, rs);
+        rsb = rs;
+    }
+    let osg = 141.5 / (api + 131.5);
+    let rho = oil_density_mccain(rs, sgsp, osg, p.min(pb), temp_f)
+        * undersaturated_compression(api, sgsp, pb, p, rsb, temp_f);
+    let vis = oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac);
+    (rs, rho, vis)
 }
 
 /// Reservoir oil density via McCain iterative method (lb/ft^3).
