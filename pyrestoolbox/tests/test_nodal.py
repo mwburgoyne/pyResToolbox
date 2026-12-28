@@ -18,6 +18,7 @@ from pyrestoolbox.oil import OilPVT, oil_rs, oil_bo, oil_deno, oil_rs_bub, oil_v
 from pyrestoolbox.nodal import (
     WellSegment, Completion, Reservoir, fbhp, fthp, outflow_curve, ipr_curve, operating_point
 )
+from pyrestoolbox.constants import MSCF_TO_SM3, STB_TO_SM3, PSI_TO_BAR
 
 
 # ============================================================================
@@ -1682,3 +1683,149 @@ def test_gas_inflow_uses_the_methods_of_its_gas_pvt(kw):
         want = float(gas_rate_radial(k=5, h=60, pr=7000, pwf=pwf, r_w=0.35, r_ext=1500,
                                      degf=220, S=2, D=0.0002, gas_pvt=pvt))
         assert abs(rate - want) <= 1e-9 * max(want, 1)
+
+
+# Injectors: the reservoir takes fluid at a pwf above its own pressure. The producer's
+# inflow was used until 3.10.4.
+_INJ_TUBING = dict(tid=2.992, length=8000, tht=90, bht=200, rough=0.0006)
+
+
+def _gas_injector(thp, metric=False, D=0.0, **kw):
+    """4000 psia, 0.5 mD x 50 ft gas injector through 8000 ft of 2.992 in tubing."""
+    if metric:
+        c = Completion(tid=2.992 * 25.4, length=8000 * 0.3048, tht=(90 - 32) / 1.8,
+                       bht=(200 - 32) / 1.8, rough=0.0006 * 25.4, metric=True)
+        r = Reservoir(pr=4000 * PSI_TO_BAR, degf=(200 - 32) / 1.8, k=0.5, h=50 * 0.3048,
+                      re=1500 * 0.3048, rw=0.35 * 0.3048, S=1, D=D / MSCF_TO_SM3, metric=True)
+        thp = thp * PSI_TO_BAR
+    else:
+        c = Completion(**_INJ_TUBING)
+        r = Reservoir(pr=4000, degf=200, k=0.5, h=50, re=1500, rw=0.35, S=1, D=D)
+    return operating_point(thp, c, r, vlpmethod='BB', well_type='gas', injection=True,
+                           metric=metric, **kw)
+
+
+def _water_injector(thp, reservoir=None, metric=False, **kw):
+    if metric:
+        c = Completion(tid=2.992 * 25.4, length=8000 * 0.3048, tht=(90 - 32) / 1.8,
+                       bht=(200 - 32) / 1.8, rough=0.0006 * 25.4, metric=True)
+        r = Reservoir(pr=4000 * PSI_TO_BAR, degf=(200 - 32) / 1.8, k=30, h=50 * 0.3048,
+                      re=1500 * 0.3048, rw=0.35 * 0.3048, S=1, metric=True)
+        thp = thp * PSI_TO_BAR
+    else:
+        c = Completion(**_INJ_TUBING)
+        r = reservoir or Reservoir(pr=4000, degf=200, k=30, h=50, re=1500, rw=0.35, S=1)
+    kw = dict(dict(wc=1.0, wsg=1.03, uo=0.4, bo=1.02), **kw)
+    return operating_point(thp, c, r, vlpmethod='BB', well_type='oil', injection=True,
+                           metric=metric, **kw)
+
+
+def test_gas_injector_operating_point_above_reservoir_pressure():
+    """THP 5000 psia: a static column of some 5865 psia against 4000 psia in the reservoir.
+    The producer's inflow gave rate 0, converged False."""
+    from scipy.integrate import quad
+    D = 1e-3
+    res = _gas_injector(5000, D=D)
+    assert res['converged'] and res['stable'] is None and len(res['crossings']) == 1
+    q, pwf = res['rate'], res['bhp']
+    static = fbhp(5000, Completion(**_INJ_TUBING), vlpmethod='BB', qg_mscfd=0, injection=True)
+    assert 4000 < pwf < static
+    # The tubing: BHP at the rate returned
+    assert abs(fbhp(5000, Completion(**_INJ_TUBING), vlpmethod='BB', qg_mscfd=q, pr=4000,
+                    injection=True) - pwf) < 1e-3
+    # The reservoir, by its own arithmetic: k h dm = 1422 T q (ln(re/rw) - 0.75 + S + D q)
+    dm, _ = quad(lambda p: 2 * p / (gas_z(p=p, sg=0.65, degf=200) * gas_ug(p=p, sg=0.65, degf=200)),
+                 4000, pwf, epsrel=1e-10)
+    lhs = 0.5 * 50 * dm
+    rhs = 1422 * (200 + 459.67) * q * (np.log(1500 / 0.35) - 0.75 + 1 + D * q)
+    assert abs(lhs / rhs - 1) < 1e-3
+
+
+def test_gas_injector_without_the_pressure_takes_nothing():
+    """THP 1000 psia: the column gives 1198 psia. The old result was 2909.5 Mscf/d (S = 0) at
+    a pwf of 1180 psia, 2820 psi below reservoir pressure."""
+    for thp in (1000, 2500):
+        with pytest.warns(RuntimeWarning, match='the well takes no injection'):
+            res = _gas_injector(thp)
+        assert res['rate'] == 0 and res['bhp'] == 4000 and res['converged'] is False
+        assert res['crossings'] == [] and res['stable'] is None
+        assert res['ipr']['pwf'][0] == 4000 and res['ipr']['rate'][0] == 0
+
+
+def test_injection_rate_rises_with_thp():
+    for well, thps in ((_gas_injector, (3500, 4000, 4500, 5000)),
+                       (_water_injector, (500, 1000, 2000, 3000))):
+        res = [well(t) for t in thps]
+        assert all(r['converged'] and r['bhp'] > 4000 for r in res)
+        for a, b in zip(res, res[1:]):
+            assert b['rate'] > a['rate'] > 0 and b['bhp'] > a['bhp']
+
+
+def test_injector_curves_meet_at_the_operating_point():
+    """The curves returned are the injection inflow and the lift curve that were solved."""
+    for res in (_gas_injector(4500), _water_injector(1500)):
+        ipr, vlp = res['ipr'], res['vlp']
+        assert ipr['pwf'][0] == 4000 and ipr['rate'][0] == 0
+        assert np.all(np.diff(ipr['pwf']) > 0) and np.all(np.diff(ipr['rate']) > 0)
+        assert ipr['pwf'][-1] > res['bhp'] and ipr['rate'][-1] > res['rate']
+        assert abs(np.interp(res['bhp'], ipr['pwf'], ipr['rate']) / res['rate'] - 1) < 2e-3
+        assert abs(np.interp(res['rate'], vlp['rate'], vlp['bhp']) - res['bhp']) < 0.5
+
+
+def test_water_injector_inflow_is_linear():
+    """q = 0.00708 k h (pwf - pr) / (uo bo (ln(re/rw) - 0.75 + S)), also below a bubble
+    point: Vogel's curve has no meaning above reservoir pressure. The old code raised
+    RuntimeError here with wc just below 1, and ValueError at 1."""
+    res = _water_injector(1000)
+    j = 0.00708 * 30 * 50 / (0.4 * 1.02 * (np.log(1500 / 0.35) - 0.75 + 1))
+    assert res['converged'] and res['bhp'] > 4000 and res['wc'] == 1.0
+    assert abs(res['rate'] / (j * (res['bhp'] - 4000)) - 1) < 1e-6
+    kw = dict(vlpmethod='BB', well_type='oil', wc=1.0, wsg=1.03, injection=True)
+    assert abs(fbhp(1000, Completion(**_INJ_TUBING), qt_stbpd=res['rate'], **kw)
+               - res['bhp']) < 1e-3
+
+
+def test_oil_injector_takes_its_properties_from_the_oil_pvt():
+    pvt = OilPVT(api=35, sg_sp=0.65, pb=4500, rsb=900)   # above reservoir pressure
+    res = _water_injector(2500, wc=0.0, gor=100, oil_pvt=pvt, uo=99.0, bo=99.0)
+    rs = pvt.rs(4000, 200)
+    j = 0.00708 * 30 * 50 / (pvt.viscosity(4000, 200, rs=rs) * pvt.bo(4000, 200, rs=rs)
+                             * (np.log(1500 / 0.35) - 0.75 + 1))
+    assert res['converged'] and res['bhp'] > 4000
+    assert abs(res['rate'] / (j * (res['bhp'] - 4000)) - 1) < 1e-6
+    with pytest.raises(ValueError, match='leave oil_pvt out'):
+        _water_injector(2500, oil_pvt=pvt)
+
+
+def test_injector_metric_equals_field():
+    for well, thp, q_conv in ((_gas_injector, 5000, MSCF_TO_SM3), (_water_injector, 1000, STB_TO_SM3)):
+        kw = dict(D=1e-3) if well is _gas_injector else {}
+        f, m = well(thp, **kw), well(thp, metric=True, **kw)
+        assert f['bhp'] > 4000 and m['converged']
+        assert abs(m['rate'] / (f['rate'] * q_conv) - 1) < 1e-5
+        assert abs(m['bhp'] / (f['bhp'] * PSI_TO_BAR) - 1) < 1e-6
+        assert abs(m['ipr']['rate'][-1] / (f['ipr']['rate'][-1] * q_conv) - 1) < 1e-5
+        assert abs(m['ipr']['pwf'][0] / (4000 * PSI_TO_BAR) - 1) < 1e-9
+        assert abs(m['crossings'][0]['rate'] - m['rate']) < 1e-9
+    with pytest.warns(RuntimeWarning, match='takes no injection'):
+        m = _gas_injector(1000, metric=True)
+    assert m['rate'] == 0 and abs(m['bhp'] / (4000 * PSI_TO_BAR) - 1) < 1e-9
+
+
+def test_injector_limited_by_critical_flow_in_the_tubing():
+    """The well of _bb_down_injector passes no more than some 6048 STB/d, at a BHP of about
+    51 psia. A reservoir that would take that rate at a lower pressure has no operating
+    point; one at 100 psia has."""
+    c = Completion(segments=[WellSegment(md=6000, id=4.892, deviation=85, roughness=0.0006)],
+                   tht=100, bht=150)
+    kw = dict(vlpmethod='BB', well_type='oil', gor=2000, wc=0.1, api=38, gsg=0.74, sgsp=0.72,
+              pb=2800, rsb=900, wsg=1.07, injection=True)
+
+    def well(pr):
+        return operating_point(450, c, Reservoir(pr=pr, degf=150, k=30000, h=50, re=1500, rw=0.35),
+                               **kw)
+    res = well(100)
+    assert res['converged'] and res['bhp'] > 100 and res['rate'] < 6048.5
+    with pytest.warns(RuntimeWarning, match='critical flow'):
+        res = well(20)
+    assert res['rate'] == 0 and res['converged'] is False

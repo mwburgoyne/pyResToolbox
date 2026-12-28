@@ -2823,8 +2823,15 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
         reservoir: Reservoir object (constructed with matching metric flag)
         vlpmethod: VLP method - 'HB' (Hagedorn-Brown), 'WG' (Woldesemayat-Ghajar), 'GRAY', or 'BB' (Beggs & Brill)
         well_type: 'gas' or 'oil'
-        injection: True for injection wells — forwarded to the internal fbhp and
-            outflow_curve calls. Defaults to False.
+        injection: True for an injector. The flow in the reservoir is reversed as well as
+            that in the tubing: the well takes fluid at a pwf above reservoir pressure.
+            Rates are positive. Gas follows the producer's relation with the
+            pseudopressure difference m(pwf) - m(pr) and the same Darcy and non-Darcy
+            terms. Liquid (well_type 'oil') follows J (pwf - pr), one phase at any
+            pressure: uo and bo are those of the injected liquid, or come from oil_pvt at
+            reservoir pressure. For a water injector give wc=1 and the water's uo and bo,
+            without oil_pvt. wc and gor describe the stream in the tubing and do not
+            change the inflow; water_ipr is not used. Defaults to False.
         gravity_mult, friction_mult: Multipliers on the elevation and friction gradients,
             passed to fbhp. Default 1.0
         wc, water_ipr: Oil wells. wc is the water cut at small drawdown; with the
@@ -2841,11 +2848,14 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             vlp: VLP outflow curve dict
             ipr: IPR inflow curve dict
             converged: True if a VLP/IPR intersection was found; False if there is none and
-                the result is a fallback (rate=0, bhp=pr). A producer then warns.
-            wc: Oil wells only, the water cut at the operating point.
+                the result is a fallback (rate=0, bhp=pr) with a RuntimeWarning: the
+                producer does not flow, or the injector takes nothing, at this THP.
+            wc: Oil wells only, the water cut at the operating point (the wc given, for an
+                injector).
             stable: True when the operating point is a stable natural-flow point (the
                 VLP rises faster with rate than the IPR, d(VLP - IPR)/dq > 0), False
-                when it is not, None when no point was found or for injection.
+                when it is not, None when no point was found. Always None for an
+                injector: natural flow does not apply.
             crossings: Every VLP/IPR intersection found in the pwf scan, highest rate
                 first, each a dict with 'rate', 'bhp' and 'stable' (same units as
                 rate and bhp). A second, lower-rate crossing is the unstable point
@@ -2865,6 +2875,16 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     # Reservoir stores oilfield units internally (converted in constructor)
     pr = reservoir.pr
 
+    # VLP BHP at a rate (Mscf/d for gas, STB/d for oil; IPR and VLP share units)
+    _vlp_bhp = _lift_bhp(f, completion, vlpmethod, well_type, gas_pvt, oil_pvt, pr, wc,
+                         oil_vis=oil_vis, wsg=wsg, injection=injection,
+                         gravity_mult=gravity_mult, friction_mult=friction_mult)
+
+    if injection:
+        out = _injector_operating_point(reservoir, well_type, _vlp_bhp, n_points,
+                                        gas_pvt, oil_pvt, wc, bo, uo, f.gsg)
+        return _operating_point_result(out, well_type, metric)
+
     # Get IPR curve (in oilfield units — no metric flag)
     ipr = ipr_curve(reservoir=reservoir, well_type=well_type,
                     gas_pvt=gas_pvt, oil_pvt=oil_pvt,
@@ -2876,24 +2896,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     if aof <= 0:
         result = {'rate': 0.0, 'bhp': pr, 'vlp': {'rate': [], 'rates': [], 'bhp': []},
                   'ipr': ipr, 'converged': False, 'stable': None, 'crossings': []}
-        if metric:
-            result['bhp'] = pr * PSI_TO_BAR
-            result['ipr'] = _convert_ipr_to_metric(ipr, well_type)
-        return NodalResult(result)
-
-    # VLP BHP at a rate (Mscf/d for gas, STB/d for oil; IPR and VLP share units)
-    def _vlp_bhp(rate, wc_loc=wc):
-        if well_type == 'gas':
-            return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                        well_type='gas', qg_mscfd=rate, cgr=f.cgr,
-                        qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api, pr=pr,
-                        wsg=wsg, injection=injection, gsg=f.gsg, gas_pvt=gas_pvt,
-                        gravity_mult=gravity_mult, friction_mult=friction_mult)
-        return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
-                    well_type='oil', qt_stbpd=rate, gor=f.gor, wc=wc_loc,
-                    wsg=wsg, injection=injection, gsg=f.gsg, pb=f.pb, rsb=f.rsb, sgsp=f.sgsp,
-                    api=f.api, oil_pvt=oil_pvt,
-                    gravity_mult=gravity_mult, friction_mult=friction_mult)
+        return _operating_point_result(result, well_type, metric)
 
     def _ipr_points(pwfs):
         rates, wcs = _ipr_rates(reservoir, well_type, pwfs, gas_pvt, oil_pvt, wc, bo, uo,
@@ -2929,7 +2932,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     def _scan_err(pw, q, w):
         try:
             return _vlp_bhp(q, w) - pw
-        except RuntimeError as exc:   # injector choked or diverged: no VLP point
+        except RuntimeError as exc:   # diverged: no VLP point
             if not _is_infeasible_march(exc):
                 raise
             return float('nan')       # nan never forms a sign-change bracket
@@ -2939,7 +2942,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
 
     # err = VLP(q(pwf)) - pwf. Rate falls as pwf rises, so a + to - change with
     # rising pwf is d(VLP - IPR)/dq > 0: the stable crossing. Lowest pwf first.
-    crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, pr, min_rate, injection)
+    crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, pr, min_rate)
 
     # The operating point is the crossing at the lowest pwf (highest rate)
     if crossings and crossings[0][2] == 0:
@@ -2947,7 +2950,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     else:
         op_rate, op_stable, op_pwf = 0.0, None, pr
         converged = False
-        _warn_no_crossing(injection)
+        _warn_no_crossing()
 
     # Calculate operating BHP
     op_bhp = _vlp_at_pwf(op_pwf) if op_rate > 0 else pr
@@ -2967,7 +2970,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
         vlp = outflow_curve(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
                             well_type=well_type, rates=vlp_rates,
                             cgr=f.cgr, qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api,
-                            pr=pr, wsg=wsg, injection=injection, gsg=f.gsg,
+                            pr=pr, wsg=wsg, gsg=f.gsg,
                             gas_pvt=gas_pvt, gravity_mult=gravity_mult,
                             friction_mult=friction_mult)
 
@@ -2975,22 +2978,36 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
            'converged': converged, 'stable': op_stable, 'crossings': cross_out}
     if well_type == 'oil':
         out['wc'] = _ipr_points([op_pwf])[1][0]
+    return _operating_point_result(out, well_type, metric)
+
+
+def _lift_bhp(f, completion, vlpmethod, well_type, gas_pvt, oil_pvt, pr, wc, oil_vis, **common):
+    """fbhp (psia) as a function of rate (Mscf/d gas, STB/d oil) and, for oil, water cut."""
+    common.update(thp=f.thp, completion=completion, vlpmethod=vlpmethod, gsg=f.gsg, api=f.api)
+
+    def gas_bhp(rate, wc_loc=wc):
+        return fbhp(well_type='gas', qg_mscfd=rate, cgr=f.cgr, qw_bwpd=f.qw_bwpd,
+                    oil_vis=oil_vis, pr=pr, gas_pvt=gas_pvt, **common)
+
+    def oil_bhp(rate, wc_loc=wc):
+        return fbhp(well_type='oil', qt_stbpd=rate, gor=f.gor, wc=wc_loc, pb=f.pb,
+                    rsb=f.rsb, sgsp=f.sgsp, oil_pvt=oil_pvt, **common)
+    return gas_bhp if well_type == 'gas' else oil_bhp
+
+
+def _operating_point_result(out, well_type, metric):
+    """operating_point's result from a dict in oilfield units, converted if metric."""
     if metric:
-        _operating_point_to_metric(out, well_type)
+        out['bhp'] = out['bhp'] * PSI_TO_BAR
+        out['rate'] = out['rate'] * (MSCF_TO_SM3 if well_type == 'gas' else STB_TO_SM3)
+        out['vlp'] = _convert_vlp_to_metric(out['vlp'], well_type)
+        out['ipr'] = _convert_ipr_to_metric(out['ipr'], well_type)
+        out['crossings'] = _convert_crossings_to_metric(out['crossings'], well_type)
     return NodalResult(out)
 
 
-def _operating_point_to_metric(out, well_type):
-    """Convert an operating_point result dict from oilfield to metric units, in place."""
-    out['bhp'] = out['bhp'] * PSI_TO_BAR
-    out['rate'] = out['rate'] * (MSCF_TO_SM3 if well_type == 'gas' else STB_TO_SM3)
-    out['vlp'] = _convert_vlp_to_metric(out['vlp'], well_type)
-    out['ipr'] = _convert_ipr_to_metric(out['ipr'], well_type)
-    out['crossings'] = _convert_crossings_to_metric(out['crossings'], well_type)
-
-
-def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate, injection=False):
-    """Every VLP/IPR crossing, highest rate first; for an injector see _injection_crossings.
+def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate):
+    """Every VLP/IPR crossing of a producer, highest rate first.
 
     scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. The
     search goes on from the last scan point to the pwf at which the inflow is min_rate,
@@ -2999,8 +3016,6 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate, injectio
     case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket index, pwf)
     tuples.
     """
-    if injection:
-        return _injection_crossings(scan, scan_errs, err_fn, ipr_rate)
     if not scan:
         return []
     lo, hi = scan[-1][0], pr
@@ -3019,32 +3034,148 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate, injectio
     return [(float(ipr_rate(x)), falling, k, x) for x, falling, k in roots]
 
 
-def _warn_no_crossing(injection):
+def _warn_no_crossing():
     """operating_point's warning for a producer whose curves do not meet."""
-    if not injection:
-        warnings.warn(
-            "operating_point: the lift curve meets the inflow curve at no rate, so the "
-            "well does not flow at this wellhead pressure; the result has rate 0, bhp at "
-            "reservoir pressure and converged False",
-            RuntimeWarning, stacklevel=3)
+    warnings.warn(
+        "operating_point: the lift curve meets the inflow curve at no rate, so the "
+        "well does not flow at this wellhead pressure; the result has rate 0, bhp at "
+        "reservoir pressure and converged False",
+        RuntimeWarning, stacklevel=3)
 
 
-def _injection_crossings(scan, scan_errs, err_fn, ipr_rate):
-    """VLP/IPR crossings of an injector at the changes of sign of the scan, as
-    _vlp_ipr_crossings; stable is None, as the natural-flow test does not apply."""
-    brackets = [(scan[i][0], scan[i + 1][0]) for i in range(len(scan) - 1)
-                if scan_errs[i] * scan_errs[i + 1] < 0]
-    crossings = []
-    for k, (lo, hi) in enumerate(brackets):
+# Lowest rate of an injector's search (Mscf/d gas, STB/d oil). Below 1 Mscf/d fbhp takes a
+# static column of gas, without the water and condensate of the stream.
+_INJ_MIN_RATE = 1.0
+
+
+def _injection_inflow(reservoir, well_type, gas_pvt, oil_pvt, wc, bo, uo, gsg):
+    """Injection rate (positive, Mscf/d gas or STB/d liquid) as a function of pwf (psia).
+
+    Gas: the producer's relation with the flow reversed, a q + b q^2 = m(pwf) - m(pr).
+    Liquid: J (pwf - pr), one phase at the viscosity and FVF of the injected liquid. Vogel
+    and Wiggins describe gas coming out of solution as pwf falls and do not apply.
+    """
+    if well_type == 'oil':
+        if not 0.0 <= wc <= 1.0:
+            raise ValueError(f"wc must be in [0, 1] for an injector, got {wc}")
+        if oil_pvt is not None:
+            if wc == 1.0:
+                raise ValueError("an injector at wc=1 takes water only: give the water's uo "
+                                 "and bo and leave oil_pvt out")
+            rs = oil_pvt.rs(reservoir.pr, reservoir.degf)
+            bo = oil_pvt.bo(reservoir.pr, reservoir.degf, rs=rs)
+            uo = oil_pvt.viscosity(reservoir.pr, reservoir.degf, rs=rs)
+    phase = 'gas' if well_type == 'gas' else 'water'   # 'water': J (pr - pwf) on bo and uo
+
+    def rate(pwf):
+        rates, _ = _ipr_rates(reservoir, phase, [pwf], gas_pvt, None, 0.0, bo, uo, gsg)
+        return 0.0 - float(rates[0])   # inflow of a producer is positive
+    return rate
+
+
+def _nan_where_infeasible(vlp_bhp):
+    """vlp_bhp with NaN where the march has no answer (critical flow, divergence)."""
+    def bhp_at(rate):
         try:
-            # The bracket stop resolves a crossing at a VLP step (a regime switch can
-            # jump BHP by ~1 psi, far above the residual tolerance)
-            with _collect_critical():
-                pwf_x = bisect_solve(None, err_fn, lo, hi, 1e-4, xtol=1e-5)
-            crossings.append((float(ipr_rate(pwf_x)), None, k, float(pwf_x)))
-        except (RuntimeError, ValueError):
-            continue
-    return crossings
+            return float(vlp_bhp(rate))
+        except RuntimeError as exc:
+            if not _is_infeasible_march(exc):
+                raise
+            return float('nan')
+    return bhp_at
+
+
+def _injection_range(pr, inflow, residual, bhp_min_rate):
+    """(lowest, highest) pwf of an injector's search, None where the well takes less than
+    _INJ_MIN_RATE at the highest.
+
+    Friction lowers the BHP as the rate rises, so the BHP at the lowest rate bounds the
+    crossing. Where the BHP rises with rate instead (gas carried down in a liquid) the
+    range is widened until the BHP falls short of pwf.
+    """
+    top = pr + 1.02 * (bhp_min_rate - pr) if bhp_min_rate > pr else 1.5 * pr
+    for _ in range(12):
+        if not residual(top) >= 0:   # below zero, or no VLP point
+            break
+        top = pr + 2.0 * (top - pr)
+    if inflow(top) < _INJ_MIN_RATE:
+        return None, top
+    lo, hi = pr, top
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if inflow(mid) >= _INJ_MIN_RATE else (mid, hi)
+    return hi, top
+
+
+def _to_critical_rate(scan, residual):
+    """The scan up to its first point without a VLP value, and one more at the highest pwf
+    that has one (within 1e-4 psi): the most the tubing passes at this THP."""
+    k = next((i for i, (_, e) in enumerate(scan) if math.isnan(e)), None)
+    if not k:   # every point has a value, or the first has none
+        return scan if k is None else []
+    lo, hi = scan[k - 1], scan[k][0]
+    while hi - lo[0] > 1e-4:
+        mid = (lo[0] + hi) / 2
+        e = residual(mid)
+        if math.isnan(e):
+            hi = mid
+        else:
+            lo = (mid, e)
+    return scan[:k] + ([lo] if lo[0] > scan[k - 1][0] else [])
+
+
+def _warn_no_injection(choked):
+    """operating_point's warning for an injector whose curves do not meet."""
+    why = ("the tubing reaches critical flow at a lower rate than the reservoir would take, so "
+           "there is no operating point" if choked else
+           "the lift curve meets the injection inflow at no rate, so the well takes no injection")
+    warnings.warn(
+        f"operating_point: {why} at this wellhead pressure; the result has rate 0, bhp at "
+        "reservoir pressure and converged False", RuntimeWarning, stacklevel=4)
+
+
+def _injection_curves(pr, top, passed, inflow, bhp_at, n_points):
+    """The 'vlp' and 'ipr' of an injector's result: the inflow from reservoir pressure to
+    top, the lift curve over the rates the tubing passes there."""
+    pwfs = [float(p) for p in np.linspace(pr, top, n_points)]
+    rates = []
+    if passed:
+        rates = [float(q) for q in np.linspace(_INJ_MIN_RATE, inflow(passed[-1][0]), n_points)]
+    return ({'rate': rates, 'rates': rates, 'bhp': [bhp_at(q) for q in rates]},
+            {'pwf': pwfs, 'rate': [inflow(p) for p in pwfs]})
+
+
+def _injector_operating_point(reservoir, well_type, vlp_bhp, n_points, gas_pvt, oil_pvt,
+                              wc, bo, uo, gsg):
+    """operating_point for an injector, in oilfield units: where the lift curve meets the
+    injection inflow at a pwf above reservoir pressure."""
+    pr = reservoir.pr
+    inflow = _injection_inflow(reservoir, well_type, gas_pvt, oil_pvt, wc, bo, uo, gsg)
+
+    bhp_at = _nan_where_infeasible(vlp_bhp)
+
+    def residual(pwf):
+        return bhp_at(inflow(pwf)) - pwf
+
+    low, top = _injection_range(pr, inflow, residual, bhp_at(_INJ_MIN_RATE))
+    scan = []
+    if low is not None:
+        scan = [(float(p), residual(p)) for p in np.linspace(low, top, max(n_points, 25))]
+    passed = _to_critical_rate(scan, residual)
+    roots = _crossings(passed, None, residual)[::-1]   # highest pwf, so highest rate, first
+    cross = [{'rate': inflow(x), 'bhp': bhp_at(inflow(x)), 'stable': None} for x, _, _ in roots]
+    if not cross:
+        _warn_no_injection(choked=bool(passed) and len(passed) != len(scan) and passed[-1][1] > 0)
+
+    vlp, ipr = _injection_curves(pr, top, passed, inflow, bhp_at, n_points)
+    out = {'rate': 0.0, 'bhp': pr, 'vlp': vlp, 'ipr': ipr, 'converged': bool(cross),
+           'stable': None, 'crossings': cross}
+    if cross:
+        out.update(rate=cross[0]['rate'], bhp=cross[0]['bhp'])
+    if well_type == 'oil':
+        out['wc'] = wc
+        ipr['wc'] = [wc] * n_points
+    return out
 
 
 def _vlp_along_inflow_wc(rates, ipr_points, pr, vlp_bhp):

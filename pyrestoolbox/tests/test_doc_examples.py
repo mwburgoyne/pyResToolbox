@@ -1121,6 +1121,22 @@ def test_doc_nodal_operating_point_oil():
     assert abs(round(result['rate'], 1) - 2266.3) < 1.0
     assert abs(round(result['bhp'], 1) - 2059.2) < 1.0
 
+def test_doc_nodal_operating_point_injectors():
+    """nodal.rst: operating_point gas injector and water injector"""
+    c = nodal.Completion(tid=2.992, length=8000, tht=90, bht=200)
+    r = nodal.Reservoir(pr=4000, degf=200, k=0.5, h=50, re=1500, rw=0.35)
+    result = nodal.operating_point(thp=5000, completion=c, reservoir=r, vlpmethod='BB',
+                                   well_type='gas', injection=True)
+    assert abs(result['rate'] - 2456.5) < 0.1
+    assert abs(result['bhp'] - 5861.7) < 0.1
+    r = nodal.Reservoir(pr=4000, degf=200, k=30, h=50, re=1500, rw=0.35)
+    result = nodal.operating_point(thp=1000, completion=c, reservoir=r, vlpmethod='BB',
+                                   well_type='oil', wc=1, wsg=1.03, uo=0.4, bo=1.02,
+                                   injection=True)
+    assert abs(result['rate'] - 1864.2) < 0.1
+    assert abs(result['bhp'] - 4545.2) < 0.1
+
+
 
 def test_doc_nodal_wellsegment_vertical():
     """nodal.rst: WellSegment vertical tvd"""

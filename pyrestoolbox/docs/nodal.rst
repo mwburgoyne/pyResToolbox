@@ -817,6 +817,9 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
    * - well_type
      - string
      - 'gas' or 'oil'
+   * - injection
+     - bool
+     - True for an injector: the flow is reversed in the reservoir as well as in the tubing, see `Injectors`_ below. Defaults to False
    * - n_points
      - int
      - Number of points for VLP and IPR curves. Defaults to 25
@@ -851,18 +854,28 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
      - IPR curve: {'pwf': [...], 'rate': [...]}
    * - 'converged'
      - bool
-     - True if the VLP and IPR intersect. If not, the rate is 0, the bhp the reservoir pressure, and a producer raises a ``RuntimeWarning`` that the well does not flow at this wellhead pressure
+     - True if the VLP and IPR intersect. If not, the rate is 0, the bhp the reservoir pressure, and a ``RuntimeWarning`` says that the well does not flow (or takes no injection) at this wellhead pressure
    * - 'stable'
      - bool or None
-     - True if the operating point is a stable natural-flow point (VLP rising faster with rate than the IPR, d(VLP - IPR)/dq > 0). None when no point was found, and always None for injection
+     - True if the operating point is a stable natural-flow point (VLP rising faster with rate than the IPR, d(VLP - IPR)/dq > 0). None when no point was found, and always None for an injector, where natural flow does not apply
    * - 'crossings'
      - list
      - Every VLP/IPR intersection, highest rate first, as dicts with 'rate', 'bhp' and 'stable'. A second, lower-rate crossing is the unstable point below which the well loads up and stops flowing (Economides et al. 2013, Petroleum Production Systems, 2nd ed.; Brown 1984, The Technology of Artificial Lift Methods, Vol. 4)
    * - 'wc'
      - float
-     - Oil wells only: the water cut at the operating point
+     - Oil wells only: the water cut at the operating point (the ``wc`` given, for an injector)
 
 The intersections of a producer are found on pwf, where the inflow rate is known directly: a scan of ``n_points`` pressures (at least 25) and four more towards the pressure at which the rate is 1 STB/d (100 Mscf/d), closer and closer to shut-in. Between two points where the slope of the scan leaves room for the curves to cross and cross back (Piyavskii, USSR Comp. Math. Math. Phys. 12(4), 1972; Shubert, SIAM J. Numer. Anal. 9(3), 1972), more points are taken, and where the scan comes close to zero the least distance is searched. Both the least distance and the intersections use Brent's methods (Algorithms for Minimization without Derivatives, Prentice-Hall, 1973). Two intersections a few psi apart can still be missed; a larger ``n_points`` narrows the gap.
+
+Injectors
+---------
+
+With ``injection=True`` the well takes fluid at a pwf above reservoir pressure, and 'rate' and the rates of 'ipr' and 'vlp' are positive.
+
+- Gas: the producer's relation with the flow reversed, k h (m(pwf) - m(pr)) = 1422 T q (ln(re/rw) - 0.75 + S + D q), with q in Mscf/d, T in deg R and m the pseudopressure of the injected gas (``gas_pvt`` or ``gsg``) at reservoir temperature.
+- Liquid (``well_type='oil'``): q = 0.00708 k h (pwf - pr) / (uo bo (ln(re/rw) - 0.75 + S)), one phase at every pressure. Vogel and Wiggins describe gas coming out of solution as pwf falls below the bubble point, so they do not apply above reservoir pressure and ``water_ipr`` is not used. ``uo`` and ``bo`` are those of the injected liquid, or come from ``oil_pvt`` at reservoir pressure. For a water injector give ``wc=1`` and the water's ``uo`` and ``bo``, without ``oil_pvt``. ``wc`` and ``gor`` describe the stream in the tubing and do not change the inflow.
+
+The mobility is that of the injected fluid alone: the fluid it displaces is not in the inflow. The search runs from the pwf at which the well takes 1 Mscf/d (1 STB/d) to a little above the BHP the tubing has at that rate, and further where the BHP rises with rate. 'ipr' covers reservoir pressure to the end of that range. If the BHP stays below reservoir pressure, or the tubing reaches critical flow at a lower rate than the reservoir would take, the rate is 0, the bhp the reservoir pressure and 'converged' False, with a ``RuntimeWarning`` that says which.
 
 Examples:
 
@@ -891,6 +904,24 @@ Oil well operating point:
     2266.3
     >>> round(result['bhp'], 1)
     2059.2
+
+Gas injector and water injector operating points:
+
+.. code-block:: python
+
+    >>> c = nodal.Completion(tid=2.992, length=8000, tht=90, bht=200)
+    >>> r = nodal.Reservoir(pr=4000, degf=200, k=0.5, h=50, re=1500, rw=0.35)
+    >>> result = nodal.operating_point(thp=5000, completion=c, reservoir=r, vlpmethod='BB', well_type='gas', injection=True)
+    >>> round(result['rate'], 1)
+    2456.5
+    >>> round(result['bhp'], 1)
+    5861.7
+    >>> r = nodal.Reservoir(pr=4000, degf=200, k=30, h=50, re=1500, rw=0.35)
+    >>> result = nodal.operating_point(thp=1000, completion=c, reservoir=r, vlpmethod='BB', well_type='oil', wc=1, wsg=1.03, uo=0.4, bo=1.02, injection=True)
+    >>> round(result['rate'], 1)
+    1864.2
+    >>> round(result['bhp'], 1)
+    4545.2
 
 
 pyrestoolbox.nodal.vlp_calibrate
