@@ -1187,8 +1187,8 @@ def test_gray_no_friction_spike_at_low_velocity():
 
 
 def test_operating_point_converges_across_vlp_step():
-    """Beggs-Brill BHP steps 0.8 psi at 1389.50 STB/d (2169.01 to 2169.81 psia); the inflow line
-    crosses inside the step. The residual-only bisection stop never reached 1e-4 psi
+    """Beggs-Brill BHP stepped 0.8 psi at 1389.50 STB/d and the inflow line crossed inside the
+    step (0.11 psi or less near here since the march has its second error estimate, 3.10.4). The residual-only bisection stop never reached 1e-4 psi
     and operating_point returned rate 0, converged=False (review 2026-10-31)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.441, length=8000, tht=90, bht=200, rough=0.0006)
@@ -1196,7 +1196,7 @@ def test_operating_point_converges_across_vlp_step():
     res = nodal.operating_point(thp=150, completion=c, reservoir=r, vlpmethod='BB',
                                 well_type='oil', gor=600, wc=0.3, pb=2800, rsb=600, api=32)
     assert res['converged']
-    assert abs(res['rate'] - 1389.50) < 0.02
+    assert abs(res['rate'] - 1389.95) < 0.02
 
 
 def test_hb_chart_fits_held_at_chart_limits():
@@ -1398,7 +1398,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     """A 25 MMscf/d gas well in 1.995 in tubing at THP 50 psia: the gradient changes
     fastest just below the wellhead, so the first steps are short (never below the
     0.1 ft floor) and the BHP lands within 0.1% of a march converged at 1e-6 relative
-    tolerance (4992.43 psia; 5029.08 before the December 2026 holdup refit). The former fixed 100-step march gave 4735.7 psia.
+    tolerance (4993.17 psia; 5029.08 before the December 2026 holdup refit). The former fixed 100-step march gave 4735.7 psia.
     THP 50 psia is below the critical exit pressure at this rate (Ek > 1 in the top
     feet), so fbhp warns; the value is unchanged by the warning."""
     import numpy as np
@@ -1410,7 +1410,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     h = np.diff(np.r_[0.0, r['step_md']])
     assert h.min() >= 0.1 - 1e-9 and h.max() <= 500.0 + 1e-9
     assert h[0] < 10.0 and abs(h.sum() - 10000) < 1e-6
-    assert abs(r['bhp'] - 4992.43) / 4992.43 < 1e-3
+    assert abs(r['bhp'] - 4993.17) / 4993.17 < 1e-3
 
 
 def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
@@ -1628,7 +1628,7 @@ def test_injector_critical_flow_raises():
     """The march used to run through Ek > 1 on the 0.1 floor and return BHPs from the
     choke pressure down to 1 psia (38.35 psia at 6048.5 STB/d). It now raises; rates
     below the choke are unchanged."""
-    assert abs(_bb_down_injector(6000) - 96.720991) < 1e-5
+    assert abs(_bb_down_injector(6000) - 96.832387) < 1e-5
     for qt in (6048.5, 9000):
         with pytest.raises(RuntimeError, match='critical'):
             _bb_down_injector(qt)
@@ -1658,7 +1658,7 @@ def test_producer_critical_flow_warns_once():
         b200 = fbhp(thp=200, completion=comp, qg_mscfd=10000, **kw)
     crit = [x for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1
-    assert abs(b50 - 1895.5773) < 1e-3 and abs(b200 - 1903.0391) < 1e-3
+    assert abs(b50 - 1895.5741) < 1e-3 and abs(b200 - 1903.0852) < 1e-3
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)

@@ -1014,14 +1014,14 @@ def test_doc_nodal_fbhp_gas():
     c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 961.6732612380703) / 961.6732612380703 < RTOL
+    assert abs(result - 961.6673629456953) / 961.6673629456953 < RTOL
 
 def test_doc_nodal_fbhp_gas_wg():
     """nodal.rst: fbhp gas well WG"""
     c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c, vlpmethod='WG', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 1118.5108553504942) / 1118.5108553504942 < RTOL
+    assert abs(result - 1118.4969726772263) / 1118.4969726772263 < RTOL
 
 def test_doc_nodal_fbhp_gas_gray():
     """nodal.rst: fbhp gas well GRAY"""
@@ -1035,7 +1035,7 @@ def test_doc_nodal_fbhp_gas_bb():
     c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c, vlpmethod='BB', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 1224.7373817749385) / 1224.7373817749385 < RTOL
+    assert abs(result - 1224.752495937629) / 1224.752495937629 < RTOL
 
 def test_doc_nodal_fbhp_oil():
     """nodal.rst: fbhp oil well HB"""
@@ -1043,7 +1043,7 @@ def test_doc_nodal_fbhp_oil():
     result = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil',
                         qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65,
                         pb=2500, rsb=500, sgsp=0.65, api=35)
-    assert abs(result - 1968.2726968256668) / 1968.2726968256668 < RTOL
+    assert abs(result - 1968.2819960371726) / 1968.2819960371726 < RTOL
 
 def test_doc_nodal_fbhp_oil_pvt():
     """nodal.rst: fbhp oil well with OilPVT"""
@@ -1051,7 +1051,7 @@ def test_doc_nodal_fbhp_oil_pvt():
     opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     result = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil',
                         oil_pvt=opvt, qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65)
-    assert abs(result - 1969.2977810268449) / 1969.2977810268449 < RTOL
+    assert abs(result - 1969.3100904312337) / 1969.3100904312337 < RTOL
 
 def test_doc_nodal_outflow_curve():
     """nodal.rst: outflow_curve gas"""
@@ -1059,7 +1059,7 @@ def test_doc_nodal_outflow_curve():
     result = nodal.outflow_curve(thp=500, completion=c, vlpmethod='HB',
                                   well_type='gas', rates=[2000, 5000, 10000, 15000, 20000], gsg=0.65)
     assert result['rates'] == [2000, 5000, 10000, 15000, 20000]
-    expected_bhp = [681.7, 935.6, 1514.3, 2142.1, 2783.9]
+    expected_bhp = [681.7, 935.6, 1514.3, 2142.2, 2784.1]
     for actual, expected in zip(result['bhp'], expected_bhp):
         assert abs(round(actual, 1) - expected) < 0.2, f"BHP mismatch: {round(actual, 1)} vs {expected}"
 
@@ -1080,11 +1080,11 @@ def test_doc_nodal_fbhp_profile_decomposition():
     kw = dict(thp=200, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=2000,
               gor=800, wc=0.3, pb=2500, rsb=500, api=35)
     p = nodal.fbhp(return_profile=True, **kw)
-    assert round(p['bhp'], 1) == 2174.6
+    assert round(p['bhp'], 1) == 2174.1
     assert (round(p['dp_gravity'].sum(), 1), round(p['dp_friction'].sum(), 1),
-            round(p['dp_acceleration'].sum(), 2)) == (1666.2, 306.7, 1.77)
+            round(p['dp_acceleration'].sum(), 2)) == (1665.6, 306.7, 1.77)
     assert sorted(set(p['regime'])) == ['distributed', 'intermittent']
-    assert round(nodal.fbhp(friction_mult=1.2, **kw), 1) == 2259.7
+    assert round(nodal.fbhp(friction_mult=1.2, **kw), 1) == 2259.5
 
 def test_doc_nodal_vlp_calibrate():
     """nodal.rst: vlp_calibrate both and friction-only"""
@@ -1095,11 +1095,11 @@ def test_doc_nodal_vlp_calibrate():
     r = nodal.vlp_calibrate(tests, c, vlpmethod='BB', well_type='oil', fit='both', common=common)
     assert (round(r['gravity_mult'], 3), round(r['friction_mult'], 3)) == (0.97, 1.183)
     assert (round(r['rms'], 2), round(r['loo_rms'], 2), round(r['correlation'], 2),
-            r['identifiable']) == (0.16, 0.37, -0.83, True)
+            r['identifiable']) == (0.15, 0.29, -0.83, True)
     r1 = nodal.vlp_calibrate(tests, c, vlpmethod='BB', well_type='oil', fit='friction',
                              common=common)
     assert (round(r1['friction_mult'], 3), round(r1['rms'], 1),
-            round(r1['loo_rms'], 1)) == (0.557, 53.7, 57.4)
+            round(r1['loo_rms'], 1)) == (0.559, 53.7, 57.6)
 
 def test_doc_nodal_operating_point_gas():
     """nodal.rst: operating_point gas"""
@@ -1107,7 +1107,7 @@ def test_doc_nodal_operating_point_gas():
     r = nodal.Reservoir(pr=3000, degf=200, k=10, h=50, re=1500, rw=0.35, S=2, D=0.001)
     result = nodal.operating_point(thp=500, completion=c, reservoir=r,
                                     vlpmethod='HB', well_type='gas', gsg=0.65)
-    assert abs(round(result['rate'], 1) - 10575.9) < 0.2
+    assert abs(round(result['rate'], 1) - 10575.8) < 0.2
     assert abs(round(result['bhp'], 1) - 1585.4) < 0.2
 
 def test_doc_nodal_operating_point_oil():
@@ -1184,7 +1184,7 @@ def test_doc_nodal_fbhp_deviated():
     c_dev = nodal.Completion(segments=segs, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c_dev, vlpmethod='HB', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 914.0984634016907) < 0.01
+    assert abs(result - 914.0903499529585) < 0.01
 
 
 # =============================================================================
