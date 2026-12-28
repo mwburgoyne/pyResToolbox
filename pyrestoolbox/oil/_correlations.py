@@ -240,7 +240,8 @@ def oil_rs_bub(
         )
 
         # Mirror the low-Rs linear extrapolation in pbub_valko_mccain (rsb <= 1)
-        pb_at_rsb1 = oil_pbub(degf=degf, api=api, sg_sp=sg_sp, rsb=1, pbmethod=pbmethod)
+        # Both gravities, or oil_pbub would infer sg_g and lower sg_sp to it a second time
+        pb_at_rsb1 = oil_pbub(degf=degf, api=api, sg_g=sg_g, sg_sp=sg_sp, rsb=1, pbmethod=pbmethod)
         if pb <= pb_at_rsb1:
             return (pb - psc) / (pb_at_rsb1 - psc)
 
@@ -275,7 +276,7 @@ def oil_rs_bub(
         rsb = float(np.exp(min(branch)))
 
         # Round-trip sanity check against the forward correlation
-        pb_check = oil_pbub(degf=degf, api=api, sg_sp=sg_sp, rsb=rsb, pbmethod=pbmethod)
+        pb_check = oil_pbub(degf=degf, api=api, sg_g=sg_g, sg_sp=sg_sp, rsb=rsb, pbmethod=pbmethod)
         if abs(pb_check - pb) > 1e-6 * pb:
             raise ValueError(
                 f"oil_rs_bub: Valko-McCain inversion failed round-trip check for "

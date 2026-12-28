@@ -8,6 +8,7 @@ Or standalone: PYTHONPATH=/home/mark/projects python3 tests/test_oil.py
 import sys
 import os
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 import pyrestoolbox.oil as oil
@@ -761,3 +762,13 @@ def test_oil_co_standing_nonzero_below_pb():
     for p in (1000, 3000, 3900):
         co = _oil.oil_co(p=p, bomethod='STAN', **kw)
         assert co > 1e-6 and abs(co / _oil.oil_co(p=p, bomethod='MCAIN', **kw) - 1) < 1e-9
+
+
+@pytest.mark.parametrize('sg_sp', [1.16, 1.2, 1.3])
+def test_valko_mccain_inverse_with_rich_separator_gas(sg_sp):
+    """Above 1.15 the inferred average gravity lowers sg_sp, and the round-trip check
+    lowered it a second time and refused the answer. OilPVT with pb and no rsb failed too."""
+    rsb = oil.oil_rs_bub(32, 200, 900, sg_sp=sg_sp, rsmethod='VALMC')
+    pb = oil.oil_pbub(32, 200, rsb, sg_sp=sg_sp, pbmethod='VALMC')
+    assert abs(pb - 900) < 1e-6 * 900
+    assert oil.OilPVT(32, sg_sp, 900, degf=200).rsb == pytest.approx(rsb, rel=1e-9)
