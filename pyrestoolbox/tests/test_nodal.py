@@ -12,7 +12,7 @@ import pytest
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(project_root))
 
-from pyrestoolbox.gas import GasPVT, gas_z, gas_ug, gas_den, gas_bg
+from pyrestoolbox.gas import GasPVT, gas_z, gas_ug, gas_den, gas_bg, gas_rate_radial
 from pyrestoolbox.oil import OilPVT, oil_rs, oil_bo, oil_deno, oil_viso
 from pyrestoolbox.nodal import (
     WellSegment, Completion, Reservoir, fbhp, fthp, outflow_curve, ipr_curve, operating_point
@@ -1554,3 +1554,21 @@ def test_producer_critical_flow_warns_once():
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)
     crit = [str(x.message) for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1 and crit[0].startswith('3 of 4 ')   # 2 of 4 before the 2026-12 HB refit
+
+
+@pytest.mark.parametrize('kw', [
+    dict(sg=0.65, zmethod='HY', cmethod='SUT'),
+    dict(sg=1.0, co2=0.4, zmethod='BNS', cmethod='BNS'),
+    dict(sg=0.7, tc=380, pc=650),
+])
+def test_gas_inflow_uses_the_methods_of_its_gas_pvt(kw):
+    """Inflow took composition from the GasPVT but always DAK with PMC, so inflow and
+    lift of one operating point stood on different gases (-23% rate for 40% CO2 with BNS
+    at 7000 psia)."""
+    pvt = GasPVT(**kw)
+    r = Reservoir(pr=7000, degf=220, k=5, h=60, re=1500, rw=0.35, S=2, D=0.0002)
+    ipr = ipr_curve(r, well_type='gas', gas_pvt=pvt, n_points=5)
+    for pwf, rate in zip(ipr['pwf'], ipr['rate']):
+        want = float(gas_rate_radial(k=5, h=60, pr=7000, pwf=pwf, r_w=0.35, r_ext=1500,
+                                     degf=220, S=2, D=0.0002, gas_pvt=pvt))
+        assert abs(rate - want) <= 1e-9 * max(want, 1)
