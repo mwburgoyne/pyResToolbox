@@ -247,6 +247,15 @@ _SP_CONV_TOL = 1.0e-6  # relative tail-block tolerance used to emit a warning
 # Valid β-correlation tags
 _BETA_METHODS = ('FK', 'JONES', 'TCK')
 
+def _lge_viscosity(p, t_degr, sg, zee):
+    """Lee-Gonzalez-Eakin gas viscosity (cP) at p (psia, scalar or array) and t_degr (deg R)."""
+    m = MW_AIR * sg
+    rho = m * p / (t_degr * zee * R * _LBFT3_PER_GCC)  # LGE takes rho_g in g/cm3
+    b = _LGE[0] + (_LGE[1] / t_degr) + (_LGE[2] * m)  # 2.16
+    c = _LGE[3] - (_LGE[4] * b)  # 2.17
+    a = ((_LGE[5] + (_LGE[6] * m)) * np.power(t_degr, 1.5) / (_LGE[7] + (_LGE[8] * m) + t_degr))  # 2.15
+    return a * _LGE[9] * np.exp(b * np.power(rho, c))  # 2.14
+
 def _h2_method_override(h2, zmethod, cmethod, he=0):
     """Force BNS method when hydrogen or helium is present (only BNS carries them)."""
     if h2 > 0 or he > 0:
@@ -1242,11 +1251,7 @@ def gas_ug(
             return process_output(ug, is_list)
 
     if zmethod.name not in ('BNS', 'BUR'):
-        rho = m * p / (t * zee * R * _LBFT3_PER_GCC)  # LGE takes rho_g in g/cm3
-        b = _LGE[0] + (_LGE[1] / t) + (_LGE[2] * m)  # 2.16
-        c = _LGE[3] - (_LGE[4] * b)  # 2.17
-        a = ((_LGE[5] + (_LGE[6] * m)) * np.power(t, 1.5) / (_LGE[7] + (_LGE[8] * m) + t))  # 2.15
-        ug = process_output(a * _LGE[9] * np.exp(b * np.power(rho, c)), is_list)  # 2.14
+        ug = process_output(_lge_viscosity(p, t, sg, zee), is_list)
     else:
         # Vectorized LBC viscosity for BNS method
         # From https://wiki.whitson.com/bopvt/visc_correlations/

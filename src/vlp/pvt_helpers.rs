@@ -1,8 +1,6 @@
 //! Simplified PVT helpers for VLP segment loops.
 //! Direct port of the nodal.py simplified PVT helpers (_sutton_tc_pc,
-//! _z_factor, _gas_viscosity and friends).
-
-use super::constants::{MW_AIR, R_GAS};
+//! _z_factor and friends).
 
 /// Petrosky & Farshad (1995) undersaturated viscosity data limit, uob (cP);
 /// Standing (1981) above it. Mirrors Python oil._constants._PF_UOB_MAX.
@@ -82,22 +80,6 @@ pub fn z_factor(_sg: f64, temp_f: f64, press_psia: f64, tc: f64, pc: f64) -> f64
     }
     let z = -a * pr / y;
     clamp(z, 0.1, 5.0)
-}
-
-/// Gas viscosity via Lee-Gonzalez-Eakin (1966) (cP).
-pub fn gas_viscosity(sg: f64, temp_f: f64, press_psia: f64, z: f64, _tc: f64, _pc: f64) -> f64 {
-    let temp_r = temp_f + 459.67;
-    let mw = MW_AIR * sg;
-    let rho_gcc = (MW_AIR * sg * press_psia / (z * R_GAS * temp_r)) / 62.428;
-
-    let k_val = (9.4 + 0.02 * mw) * temp_r.powf(1.5) / (209.0 + 19.0 * mw + temp_r);
-    let x_val = 3.5 + 986.0 / temp_r + 0.01 * mw;
-    let y_val = 2.4 - 0.2 * x_val;
-    let mut exp_arg = x_val * rho_gcc.powf(y_val);
-    if exp_arg > 500.0 {
-        exp_arg = 500.0;
-    }
-    (1e-4 * k_val * exp_arg.exp()).max(1e-6)
 }
 
 /// McCain (1990) water-gravity slope: gamma_w = 1 + 0.695e-6 * Cs, Cs NaCl ppm

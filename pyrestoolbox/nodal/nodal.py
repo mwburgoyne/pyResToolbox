@@ -64,7 +64,7 @@ from pyrestoolbox.constants import (BAR_TO_PSI, PSI_TO_BAR, degc_to_degf, degf_t
                                     D_PER_SM3_TO_D_PER_MSCF, D_PER_MSCF_TO_D_PER_SM3,
                                     STB_TO_SM3, SM3_TO_STB)
 import pyrestoolbox.gas as gas
-from pyrestoolbox.gas.gas import _rust_cmethod
+from pyrestoolbox.gas.gas import _rust_cmethod, _lge_viscosity
 import pyrestoolbox.oil as oil
 from pyrestoolbox.brine.viscosity_route import brine_viscosity as _brine_viscosity
 from pyrestoolbox._accelerator import RUST_AVAILABLE as _RUST_AVAILABLE, rust_accelerated
@@ -923,23 +923,6 @@ def _z_factor(sg, temp_f, press_psia, tc=None, pc=None):
     return _clamp(z, 0.1, 5.0)
 
 
-def _gas_viscosity(sg, temp_f, press_psia, z=None, tc=None, pc=None):
-    """Gas viscosity via Lee-Gonzalez-Eakin (1966) (cP)."""
-    if z is None:
-        z = _z_factor(sg, temp_f, press_psia, tc=tc, pc=pc)
-    temp_r = temp_f + 459.67
-    mw = _MW_AIR * sg
-    rho_gcc = (_MW_AIR * sg * press_psia / (z * _R_GAS * temp_r)) / 62.428
-
-    k_val = ((9.4 + 0.02 * mw) * temp_r ** 1.5 / (209.0 + 19.0 * mw + temp_r))
-    x_val = 3.5 + 986.0 / temp_r + 0.01 * mw
-    y_val = 2.4 - 0.2 * x_val
-    exp_arg = x_val * rho_gcc ** y_val
-    if exp_arg > 500:
-        exp_arg = 500  # Cap to avoid overflow
-    return max(1e-4 * k_val * math.exp(exp_arg), 1e-6)
-
-
 # McCain (1990) water-gravity slope: gamma_w = 1 + 0.695e-6 * Cs, Cs NaCl ppm
 # (Properties of Petroleum Fluids, 2nd ed.; also Whitson & Brule, SPE
 # Monograph 20).
@@ -1224,7 +1207,7 @@ def _march_gas_z_mu(gsg, temp_f, press_psia, tc, pc, zspec, viscosity=True):
     """
     if zspec is None:
         zee = _z_factor(gsg, temp_f, press_psia, tc=tc, pc=pc)
-        mu = _gas_viscosity(gsg, temp_f, press_psia, z=zee, tc=tc, pc=pc) if viscosity else None
+        mu = float(_lge_viscosity(press_psia, temp_f + 459.67, gsg, zee)) if viscosity else None
         return zee, mu
     zmethod, cmethod, sg, (co2, h2s, n2, h2, he), tc_z, pc_z = zspec
     kw = dict(p=press_psia, sg=sg, degf=temp_f, zmethod=zmethod, cmethod=cmethod,
@@ -1917,7 +1900,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
         qg_mmscfd = max(free_gas * qo / 1e6, 1e-9)
 
         zee = _z_factor(gsg, temp_f, p_avg, tc=tc, pc=pc)
-        mu_g = _gas_viscosity(gsg, temp_f, p_avg, z=zee, tc=tc, pc=pc)
+        mu_g = float(_lge_viscosity(p_avg, temp_r, gsg, zee))
 
         rho_g = _MW_AIR * gsg * p_avg / (zee * _R_GAS * temp_r)
 

@@ -4,6 +4,7 @@
 //! Python scaffold design. nodal.py is the authoritative reference.
 
 use super::constants::*;
+use crate::gas_viscosity::lge_viscosity;
 use crate::pseudopressure::GasState;
 use super::friction::{duns_ros_rough_fanning, rough_fanning, serghides_fanning};
 use super::holdup_bb::*;
@@ -586,7 +587,7 @@ fn segment_march_gas(
             }
             None => {
                 let z = z_factor(gsg, temp_f, p_avg, tc, pc);
-                (z, gas_viscosity(gsg, temp_f, p_avg, z, tc, pc))
+                (z, lge_viscosity(p_avg, temp_r, gsg, z))
             }
         };
 
@@ -669,7 +670,7 @@ fn segment_march_oil(
         let qg_mmscfd = (free_gas * qo / 1e6).max(1e-9);
 
         let zee = z_factor(gsg, temp_f, p_avg, tc, pc);
-        let mu_g = gas_viscosity(gsg, temp_f, p_avg, zee, tc, pc);
+        let mu_g = lge_viscosity(p_avg, temp_r, gsg, zee);
 
         let rho_g = MW_AIR * gsg * p_avg / (zee * R_GAS * temp_r);
 
