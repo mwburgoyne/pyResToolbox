@@ -15,10 +15,11 @@ def get_real_part(value):
         return value
 
 def oil_sg(api_value: float) -> float:
-    """ Returns oil specific gravity given API value of oil
-        api_value: API value
+    """Stock-tank oil density relative to water, from the API gravity scale.
+
+    api_value: gravity in degrees API; oil_api() is the inverse.
     """
-    return _API_NUMER / (api_value + _API_DENOM)
+    return _API_NUMER / (_API_DENOM + api_value)
 
 _SG_O_MIN, _SG_O_MAX = 0.5, 1.2   # Stock-tank oil SG bounds (about 151 to -10 API)
 

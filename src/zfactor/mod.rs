@@ -315,15 +315,17 @@ fn halley_cubic_zstar(a_mix: f64, b_mix: f64) -> f64 {
         }
     }
 
-    // Verify convergence; fallback to Cardano in Z space if needed
-    let f = zs * zs * zs + d2 * zs * zs + d1 * zs + d0;
-    if f.abs() > 1e-6 || zs <= 0.0 {
-        let c2 = -(1.0 - b_mix);
-        let c1 = a_mix - 3.0 * b_mix * b_mix - 2.0 * b_mix;
-        let c0 = -(a_mix * b_mix - b_mix * b_mix - b_mix * b_mix * b_mix);
-        return cardano_cubic(c2, c1, c0, 1);
+    // Succeeded where Z* ended inside the physical range and the cubic closes there
+    let closure = ((zs + d2) * zs + d1) * zs + d0;
+    if zs > 0.0 && closure.abs() <= 1e-6 {
+        return zs + b_mix;
     }
-    zs + b_mix
+
+    // Otherwise solve the cubic in Z in closed form
+    let c2 = -(1.0 - b_mix);
+    let c1 = a_mix - 3.0 * b_mix * b_mix - 2.0 * b_mix;
+    let c0 = -(a_mix * b_mix - b_mix * b_mix - b_mix * b_mix * b_mix);
+    cardano_cubic(c2, c1, c0, 1)
 }
 
 fn bns_zfactor_core(

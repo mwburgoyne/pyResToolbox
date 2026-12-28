@@ -15,14 +15,14 @@ if _RUST_AVAILABLE:
     from pyrestoolbox import _native as _rust
 
 from ._constants import (
-    _API_NUMER, _API_DENOM, _COFB_C, _COFB_A0, _COFB_A1, _COFB_A2, _COFB_RSB_MIN,
+    _COFB_C, _COFB_A0, _COFB_A1, _COFB_A2, _COFB_RSB_MIN,
     _SWMH_RHOPO_INIT, _SWMH_RHOPO_RS, _SWMH_RHOA,
     _SWMH_MASS_NUMER_OIL, _SWMH_MASS_DENOM,
     _SWMH_SG_RHOA_A, _SWMH_SG_RHOA_B, _SWMH_SG_RHOA_C, _SWMH_SG_RHOA_D,
     _SWMH_DP_A, _SWMH_DP_B, _SWMH_DP_C, _SWMH_DP_D, _SWMH_DP_E, _SWMH_DP_F, _SWMH_DP_G,
     _SWMH_DT_A, _SWMH_DT_B, _SWMH_DT_C, _SWMH_DT_D, _SWMH_DT_E, _SWMH_DT_F, _SWMH_DT_G, _SWMH_DT_H,
 )
-from ._utils import check_sgs, check_sg_o, oil_sg
+from ._utils import check_sgs, check_sg_o, oil_api, oil_sg
 
 
 def _cofb_mccain(api, sg_sp, pb, p, rsb, degf):
@@ -197,10 +197,8 @@ def oil_deno(
     if api == 0 and sg_o == 0:
         raise ValueError("Must supply either sg_o or api")
 
-    if api == 0:  # Set api from sg_o
-        api = _API_NUMER / sg_o - _API_DENOM
-    else:  # overwrite sg_o with api value
-        sg_o = oil_sg(api)
+    # API gravity wins when both are given; the other one follows from it
+    api, sg_o = (api, oil_sg(api)) if api != 0 else (oil_api(sg_o), sg_o)
     check_sg_o(sg_o)
 
     if _RUST_AVAILABLE and denomethod.name == "SWMH":

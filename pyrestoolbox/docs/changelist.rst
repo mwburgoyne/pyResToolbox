@@ -12,6 +12,8 @@ Changelist in 3.10.4:
 
 - **NODAL: ``operating_point`` reports stability and every crossing.** The result now carries ``stable`` (True when d(VLP - IPR)/dq > 0 at the operating point; None for injectors) and ``crossings``, a list of every VLP/IPR intersection found, highest rate first, each with its rate, BHP and stability. A well can show a stable crossing at high rate and an unstable one at low rate (Beggs-Brill example: 929 and 105.5 STB/d). No value moves.
 
+- **Internal: ``oil_sg`` and the Z-factor convergence check rewritten (no results move).** The API-to-gravity conversion, two of the places that call it, and the test that sends an unconverged BNS cubic root to the closed-form solver (Python and Rust) have new code. Names and arguments are unchanged. 200,000 random cubic roots, 1,050 oil property values and 20,000 BNS Z-factors are identical to the last digit.
+
 Changelist in 3.10.3:
 
 - **BRINE: ``CO2_Brine_Mixture`` salting-out corrected (saline results move).** Spycher and Pruess (2010) Eq. 18 converts the CO2 activity coefficient from molality to mole fraction with (1 + sum of solute molalities / 55.508), and NaCl contributes both Na+ and Cl-, so the term is (1 + 2m/55.508). Every release from the function's first version (2023) to 3.10.2 used (1 + m/55.508), which understated salting-out: dissolved CO2 was high by about 1% at 3% NaCl, 3.3% at 2 mol/kg and 6.6% at 4.3 mol/kg. Freshwater results are unchanged. Documented example (5000 psia, 275 degF, 3% NaCl): xCO2 0.024315 -> 0.024076, CO2-saturated Bw 1.10910 -> 1.10855, Rs 179.63 -> 177.78 scf/stb. A new test checks the molality-scale salting against exp(2 lambda m + xi m^2) from the paper.

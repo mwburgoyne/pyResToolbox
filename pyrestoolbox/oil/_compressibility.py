@@ -195,8 +195,9 @@ def oil_co(
         # there instead, which carries the liquid compression term.
         bo_for_co = 'MCAIN' if (p <= pb and getattr(bomethod, 'name', bomethod) == 'STAN') else bomethod
 
+        stock_tank_sg = oil_sg(api)
+
         def calc_bo_at_p(p_eval):
-            sg_o = oil_sg(api)
             return oil_bo(
                 p=p_eval,
                 pb=pb,
@@ -205,7 +206,7 @@ def oil_co(
                 rsb=rsb,
                 sg_sp=sg_sp,
                 sg_g=sg_g,
-                sg_o=sg_o,
+                sg_o=stock_tank_sg,
                 bomethod=bo_for_co,
                 denomethod=denomethod,
             )

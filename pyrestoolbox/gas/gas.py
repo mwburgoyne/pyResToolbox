@@ -860,15 +860,13 @@ def _halley_cubic_vec(c2, c1, c0, A, B, max_iter=50, tol=1e-12):
         if np.max(np.abs(dZ)) < tol:
             break
 
-    # Convert Z* -> Z; fallback to Cardano in Z space for bad elements
+    # The iteration has succeeded where it ended inside the physical range, Z* > 0,
+    # and the cubic closes there. Every other element is solved in closed form.
+    closure = ((Zs + d2) * Zs + d1) * Zs + d0
+    converged = np.logical_and(Zs > 0.0, np.abs(closure) <= 1e-6)
     Z = Zs + B
-    f = Zs**3 + d2 * Zs**2 + d1 * Zs + d0
-    bad = (np.abs(f) > 1e-6) | (Zs <= 0.0)
-
-    if np.any(bad):
-        bad_idx = np.where(bad)[0]
-        for idx in bad_idx:
-            Z[idx] = _cardano_cubic(c2[idx], c1[idx], c0[idx], flag=1)
+    for i in np.flatnonzero(~converged):
+        Z[i] = _cardano_cubic(c2[i], c1[i], c0[i], flag=1)
 
     return Z
 
