@@ -2932,10 +2932,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
 
     # err = VLP(q(pwf)) - pwf. Rate falls as pwf rises, so a + to - change with
     # rising pwf is d(VLP - IPR)/dq > 0: the stable crossing. Lowest pwf first.
-    if injection:
-        crossings = _injection_crossings(scan, scan_errs, _err, _ipr_rate)
-    else:
-        crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, pr, min_rate)
+    crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, pr, min_rate, injection)
 
     # The operating point is the crossing at the lowest pwf (highest rate)
     if crossings and crossings[0][2] == 0:
@@ -2943,12 +2940,7 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     else:
         op_rate, op_stable, op_pwf = 0.0, None, pr
         converged = False
-        if not injection:
-            warnings.warn(
-                "operating_point: the lift curve meets the inflow curve at no rate, so the "
-                "well does not flow at this wellhead pressure; the result has rate 0, bhp at "
-                "reservoir pressure and converged False",
-                RuntimeWarning, stacklevel=2)
+        _warn_no_crossing(injection)
 
     # Calculate operating BHP
     op_bhp = _vlp_at_pwf(op_pwf) if op_rate > 0 else pr
@@ -2990,8 +2982,8 @@ def _operating_point_to_metric(out, well_type):
     out['crossings'] = _convert_crossings_to_metric(out['crossings'], well_type)
 
 
-def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate):
-    """Every VLP/IPR crossing of a producer, highest rate first.
+def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate, injection=False):
+    """Every VLP/IPR crossing, highest rate first; for an injector see _injection_crossings.
 
     scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. The
     search goes on from the last scan point to the pwf at which the inflow is min_rate,
@@ -3000,6 +2992,8 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate):
     case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket index, pwf)
     tuples.
     """
+    if injection:
+        return _injection_crossings(scan, scan_errs, err_fn, ipr_rate)
     if not scan:
         return []
     lo, hi = scan[-1][0], pr
@@ -3016,6 +3010,16 @@ def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate):
     with _collect_critical():
         roots = _crossings([(p[0], e) for p, e in zip(scan, scan_errs)], (lo, pr), residual)
     return [(float(ipr_rate(x)), falling, k, x) for x, falling, k in roots]
+
+
+def _warn_no_crossing(injection):
+    """operating_point's warning for a producer whose curves do not meet."""
+    if not injection:
+        warnings.warn(
+            "operating_point: the lift curve meets the inflow curve at no rate, so the "
+            "well does not flow at this wellhead pressure; the result has rate 0, bhp at "
+            "reservoir pressure and converged False",
+            RuntimeWarning, stacklevel=3)
 
 
 def _injection_crossings(scan, scan_errs, err_fn, ipr_rate):

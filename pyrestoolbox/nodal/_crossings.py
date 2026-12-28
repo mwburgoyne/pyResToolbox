@@ -156,16 +156,22 @@ def _sign_change(left, mid, right, f):
         if not math.isnan(v) and (v >= 0) != up:
             return x, v
         new = (x, math.inf if math.isnan(v) else abs(v))
-        if new[1] <= best[1]:
-            lo, hi = (best[0], hi) if x >= best[0] else (lo, best[0])
-            third, second, best = second, best, new
-        else:
-            lo, hi = (x, hi) if x < best[0] else (lo, x)
-            if new[1] <= second[1] or second[0] == best[0]:
-                third, second = second, new
-            elif new[1] <= third[1] or third[0] in (best[0], second[0]):
-                third = new
+        lo, hi, best, second, third = _with_point(new, lo, hi, best, second, third)
     return None
+
+
+def _with_point(new, lo, hi, best, second, third):
+    """Interval and the three best points of the search for a minimum after a new point."""
+    x = new[0]
+    if new[1] <= best[1]:
+        lo, hi = (best[0], hi) if x >= best[0] else (lo, best[0])
+        return lo, hi, new, best, second
+    lo, hi = (x, hi) if x < best[0] else (lo, x)
+    if new[1] <= second[1] or second[0] == best[0]:
+        return lo, hi, best, new, second
+    if new[1] <= third[1] or third[0] in (best[0], second[0]):
+        third = new
+    return lo, hi, best, second, third
 
 
 def _interpolated(a, b, c, half, before, tol):
