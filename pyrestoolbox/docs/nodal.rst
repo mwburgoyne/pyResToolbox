@@ -862,7 +862,7 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
      - float
      - Oil wells only: the water cut at the operating point
 
-The intersections of a producer are found on pwf, where the inflow rate is known directly: a scan of ``n_points`` pressures (at least 25) and four more towards the pressure at which the rate is 1 STB/d (100 Mscf/d), closer and closer to shut-in. Between two points where the slope of the scan leaves room for the curves to cross and cross back (Piyavskii, USSR Comp. Math. Math. Phys. 12(4), 1972; Shubert, SIAM J. Numer. Anal. 9(3), 1972), more points are taken, and where the scan comes close to zero the least distance is searched. Both the least distance and the intersections use Brent's methods (Algorithms for Minimization without Derivatives, Prentice-Hall, 1973). Two intersections a fraction of a psi apart can still be missed; a larger ``n_points`` narrows the gap.
+The intersections of a producer are found on pwf, where the inflow rate is known directly: a scan of ``n_points`` pressures (at least 25) and four more towards the pressure at which the rate is 1 STB/d (100 Mscf/d), closer and closer to shut-in. Between two points where the slope of the scan leaves room for the curves to cross and cross back (Piyavskii, USSR Comp. Math. Math. Phys. 12(4), 1972; Shubert, SIAM J. Numer. Anal. 9(3), 1972), more points are taken, and where the scan comes close to zero the least distance is searched. Both the least distance and the intersections use Brent's methods (Algorithms for Minimization without Derivatives, Prentice-Hall, 1973). Two intersections a few psi apart can still be missed; a larger ``n_points`` narrows the gap.
 
 Examples:
 
