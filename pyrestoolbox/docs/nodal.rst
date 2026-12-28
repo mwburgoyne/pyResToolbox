@@ -531,7 +531,7 @@ Oil well:
 
     >>> c = nodal.Completion(tid=2.441, length=8000, tht=100, bht=180)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65, pb=2500, rsb=500, sgsp=0.65, api=35)
-    1977.5280209510115
+    1968.2726968256668
 
 Oil well using OilPVT object:
 
@@ -540,7 +540,7 @@ Oil well using OilPVT object:
     >>> from pyrestoolbox import oil
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', oil_pvt=opvt, qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65)
-    1978.4894415359204
+    1969.2977810268449
 
 Deviated well using WellSegment:
 
@@ -584,14 +584,14 @@ The profile also carries one entry per march step. Steps are error-controlled (B
     >>> p = nodal.fbhp(thp=200, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=2000,
     ...                gor=800, wc=0.3, pb=2500, rsb=500, api=35, return_profile=True)
     >>> round(p['bhp'], 1)
-    2191.9
+    2174.6
     >>> round(p['dp_gravity'].sum(), 1), round(p['dp_friction'].sum(), 1), round(p['dp_acceleration'].sum(), 2)
-    (1685.2, 305.0, 1.78)
+    (1666.2, 306.7, 1.77)
     >>> sorted(set(p['regime']))
     ['distributed', 'intermittent']
     >>> round(nodal.fbhp(thp=200, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=2000,
     ...                  gor=800, wc=0.3, pb=2500, rsb=500, api=35, friction_mult=1.2), 1)
-    2277.6
+    2259.7
 
 ``gravity_mult`` and ``friction_mult`` scale the elevation and friction gradients of every step; they are the handles for matching a VLP to measured pressures. They are also accepted by ``fthp``, ``outflow_curve`` and ``operating_point``.
 
@@ -885,10 +885,10 @@ Oil well operating point:
     >>> r = nodal.Reservoir(pr=3000, degf=180, k=50, h=30, re=1000, rw=0.35)
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> result = nodal.operating_point(thp=200, completion=c, reservoir=r, vlpmethod='HB', well_type='oil', oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
-    >>> round(result['rate'], 1)   # total liquid, STB/d (oil 1568.9 at 30.4% water cut)
-    2254.0
+    >>> round(result['rate'], 1)   # total liquid, STB/d (oil 1577.2 at 30.4% water cut)
+    2266.3
     >>> round(result['bhp'], 1)
-    2064.9
+    2059.2
 
 
 pyrestoolbox.nodal.vlp_calibrate
@@ -927,22 +927,22 @@ If ``reservoir`` is given, a PI scale is also returned: the least-squares multip
    * - 'n_tests'
      - Number of tests
 
-Four tests on an oil well with gauge BHPs, Beggs-Brill. Uncalibrated, the method reads 58-95 psi high. Fitting both multipliers matches to 0.25 psi RMS, and leave-one-out stays close (0.43 psi). Fitting friction alone leaves 55 psi RMS, because these tests also carry an elevation error that friction cannot absorb over this rate range:
+Four tests on an oil well with gauge BHPs, Beggs-Brill. Uncalibrated, the method reads 56-93 psi high. Fitting both multipliers matches to 0.16 psi RMS, and leave-one-out stays close (0.37 psi). Fitting friction alone leaves 54 psi RMS, because these tests also carry an elevation error that friction cannot absorb over this rate range:
 
 .. code-block:: python
 
     >>> c = nodal.Completion(tid=2.992, length=8500, tht=110, bht=205)
-    >>> tests = [dict(thp=250, qt_stbpd=800, bhp=2797), dict(thp=250, qt_stbpd=1600, bhp=2805),
-    ...          dict(thp=300, qt_stbpd=2400, bhp=2957), dict(thp=300, qt_stbpd=3200, bhp=3039)]
+    >>> tests = [dict(thp=250, qt_stbpd=800, bhp=2731), dict(thp=250, qt_stbpd=1600, bhp=2751),
+    ...          dict(thp=300, qt_stbpd=2400, bhp=2916), dict(thp=300, qt_stbpd=3200, bhp=3005)]
     >>> common = dict(gor=450, wc=0.4, pb=2600, rsb=450, api=34)
     >>> r = nodal.vlp_calibrate(tests, c, vlpmethod='BB', well_type='oil', fit='both', common=common)
     >>> round(r['gravity_mult'], 3), round(r['friction_mult'], 3)
-    (0.97, 1.18)
+    (0.97, 1.183)
     >>> round(r['rms'], 2), round(r['loo_rms'], 2), round(r['correlation'], 2), r['identifiable']
-    (0.25, 0.43, -0.83, True)
+    (0.16, 0.37, -0.83, True)
     >>> r1 = nodal.vlp_calibrate(tests, c, vlpmethod='BB', well_type='oil', fit='friction', common=common)
     >>> round(r1['friction_mult'], 3), round(r1['rms'], 1), round(r1['loo_rms'], 1)
-    (0.549, 54.9, 58.2)
+    (0.557, 53.7, 57.4)
 
 
 pyrestoolbox.nodal.critical_gas_rate

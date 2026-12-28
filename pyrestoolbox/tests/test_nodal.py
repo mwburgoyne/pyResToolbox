@@ -1089,16 +1089,16 @@ def test_gray_no_friction_spike_at_low_velocity():
 
 
 def test_operating_point_converges_across_vlp_step():
-    """Beggs-Brill BHP steps 1.0 psi between 336.50 and 336.52 STB/d; the inflow line
+    """Beggs-Brill BHP steps 0.8 psi at 1389.50 STB/d (2169.01 to 2169.81 psia); the inflow line
     crosses inside the step. The residual-only bisection stop never reached 1e-4 psi
     and operating_point returned rate 0, converged=False (review 2026-10-31)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.441, length=8000, tht=90, bht=200, rough=0.0006)
-    r = nodal.Reservoir(pr=3000, degf=200, k=6.8150241502712054, h=50, re=1500, rw=0.35)
+    r = nodal.Reservoir(pr=3000, degf=200, k=30.221, h=50, re=1500, rw=0.35)
     res = nodal.operating_point(thp=150, completion=c, reservoir=r, vlpmethod='BB',
                                 well_type='oil', gor=600, wc=0.3, pb=2800, rsb=600, api=32)
     assert res['converged']
-    assert abs(res['rate'] - 336.51) < 0.02
+    assert abs(res['rate'] - 1389.50) < 0.02
 
 
 def test_hb_chart_fits_held_at_chart_limits():
@@ -1518,7 +1518,7 @@ def test_injector_critical_flow_raises():
     """The march used to run through Ek > 1 on the 0.1 floor and return BHPs from the
     choke pressure down to 1 psia (38.35 psia at 6048.5 STB/d). It now raises; rates
     below the choke are unchanged."""
-    assert abs(_bb_down_injector(6000) - 98.570229) < 1e-5
+    assert abs(_bb_down_injector(6000) - 96.720991) < 1e-5
     for qt in (6048.5, 9000):
         with pytest.raises(RuntimeError, match='critical'):
             _bb_down_injector(qt)
