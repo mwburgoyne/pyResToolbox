@@ -68,6 +68,7 @@ from pyrestoolbox.gas.gas import _rust_cmethod, _lge_viscosity
 import pyrestoolbox.oil as oil
 from pyrestoolbox.brine.viscosity_route import brine_viscosity as _brine_viscosity
 from pyrestoolbox._accelerator import RUST_AVAILABLE as _RUST_AVAILABLE, rust_accelerated
+from pyrestoolbox.nodal._crossings import crossings as _crossings
 from pyrestoolbox.oil._density import _cofb_mccain
 from pyrestoolbox.oil._constants import _PF_UOB_MAX
 if _RUST_AVAILABLE:
@@ -2832,8 +2833,8 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             bhp: Operating BHP (psia | barsa)
             vlp: VLP outflow curve dict
             ipr: IPR inflow curve dict
-            converged: True if VLP/IPR intersection was found; False if bisection failed
-                and result is a fallback (rate=0, bhp=pr).
+            converged: True if a VLP/IPR intersection was found; False if there is none and
+                the result is a fallback (rate=0, bhp=pr). A producer then warns.
             wc: Oil wells only, the water cut at the operating point.
             stable: True when the operating point is a stable natural-flow point (the
                 VLP rises faster with rate than the IPR, d(VLP - IPR)/dq > 0), False
@@ -2931,7 +2932,10 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
 
     # err = VLP(q(pwf)) - pwf. Rate falls as pwf rises, so a + to - change with
     # rising pwf is d(VLP - IPR)/dq > 0: the stable crossing. Lowest pwf first.
-    crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, injection)
+    if injection:
+        crossings = _injection_crossings(scan, scan_errs, _err, _ipr_rate)
+    else:
+        crossings = _vlp_ipr_crossings(scan, scan_errs, _err, _ipr_rate, pr, min_rate)
 
     # The operating point is the crossing at the lowest pwf (highest rate)
     if crossings and crossings[0][2] == 0:
@@ -2939,6 +2943,12 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     else:
         op_rate, op_stable, op_pwf = 0.0, None, pr
         converged = False
+        if not injection:
+            warnings.warn(
+                "operating_point: the lift curve meets the inflow curve at no rate, so the "
+                "well does not flow at this wellhead pressure; the result has rate 0, bhp at "
+                "reservoir pressure and converged False",
+                RuntimeWarning, stacklevel=2)
 
     # Calculate operating BHP
     op_bhp = _vlp_at_pwf(op_pwf) if op_rate > 0 else pr
@@ -2980,29 +2990,47 @@ def _operating_point_to_metric(out, well_type):
     out['crossings'] = _convert_crossings_to_metric(out['crossings'], well_type)
 
 
-def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, injection):
-    """Every VLP/IPR crossing in a pwf scan, highest rate first.
+def _vlp_ipr_crossings(scan, scan_errs, err_fn, ipr_rate, pr, min_rate):
+    """Every VLP/IPR crossing of a producer, highest rate first.
 
-    scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. A
-    residual going + to - with rising pwf means d(VLP - IPR)/dq > 0 at the crossing,
-    the stable case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket
-    index, pwf) tuples; stable is None for injectors, where the natural-flow test does
-    not apply.
+    scan is [(pwf, ...)] in rising pwf and scan_errs the VLP - pwf residuals there. The
+    search goes on from the last scan point to the pwf at which the inflow is min_rate,
+    and finds two crossings between two scan points as well (see _crossings). A residual
+    going + to - with rising pwf means d(VLP - IPR)/dq > 0 at the crossing, the stable
+    case (Economides et al. 2013; Brown 1984). Returns (rate, stable, bracket index, pwf)
+    tuples.
     """
-    brackets = [
-        (scan[i][0], scan[i + 1][0], bool(scan_errs[i] > 0))
-        for i in range(len(scan) - 1)
-        if scan_errs[i] * scan_errs[i + 1] < 0
-    ]
+    if not scan:
+        return []
+    lo, hi = scan[-1][0], pr
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if ipr_rate(mid) >= min_rate else (lo, mid)
+
+    def residual(pwf):
+        try:
+            return float(err_fn(None, pwf))
+        except (RuntimeError, ValueError):   # no VLP point there
+            return float('nan')
+
+    with _collect_critical():
+        roots = _crossings([(p[0], e) for p, e in zip(scan, scan_errs)], (lo, pr), residual)
+    return [(float(ipr_rate(x)), falling, k, x) for x, falling, k in roots]
+
+
+def _injection_crossings(scan, scan_errs, err_fn, ipr_rate):
+    """VLP/IPR crossings of an injector at the changes of sign of the scan, as
+    _vlp_ipr_crossings; stable is None, as the natural-flow test does not apply."""
+    brackets = [(scan[i][0], scan[i + 1][0]) for i in range(len(scan) - 1)
+                if scan_errs[i] * scan_errs[i + 1] < 0]
     crossings = []
-    for k, (lo, hi, stable_b) in enumerate(brackets):
+    for k, (lo, hi) in enumerate(brackets):
         try:
             # The bracket stop resolves a crossing at a VLP step (a regime switch can
             # jump BHP by ~1 psi, far above the residual tolerance)
             with _collect_critical():
                 pwf_x = bisect_solve(None, err_fn, lo, hi, 1e-4, xtol=1e-5)
-            crossings.append((float(ipr_rate(pwf_x)), None if injection else stable_b, k,
-                              float(pwf_x)))
+            crossings.append((float(ipr_rate(pwf_x)), None, k, float(pwf_x)))
         except (RuntimeError, ValueError):
             continue
     return crossings

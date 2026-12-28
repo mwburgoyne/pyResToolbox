@@ -188,6 +188,7 @@ RUST_FLAG_REGISTRY = [
     ('pyrestoolbox.brine.brine', '_RUST_AVAILABLE'),
     ('pyrestoolbox.brine._lib_vle_engine', '_RUST_AVAILABLE'),
     ('pyrestoolbox.nodal.nodal', '_RUST_AVAILABLE'),
+    ('pyrestoolbox.nodal._crossings', '_RUST_AVAILABLE'),
     ('pyrestoolbox.dca.dca', '_RUST_AVAILABLE'),
     ('pyrestoolbox.simtools.simtools', 'RUST_AVAILABLE'),
     ('pyrestoolbox.simtools._aquifer', 'RUST_AVAILABLE'),

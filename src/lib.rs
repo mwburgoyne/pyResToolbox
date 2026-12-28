@@ -2,6 +2,7 @@ use pyo3::prelude::*;
 
 mod zfactor;
 mod critical_properties;
+mod crossings;
 mod gas_viscosity;
 mod pseudopressure;
 mod vlp;
@@ -45,6 +46,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zfactor::bns_zfactor_batch, m)?)?;
 
     // Gas viscosity
+    m.add_function(wrap_pyfunction!(crossings::crossings_rust, m)?)?;
     m.add_function(wrap_pyfunction!(gas_viscosity::gas_ug_lge, m)?)?;
     m.add_function(wrap_pyfunction!(gas_viscosity::gas_ug_lbc, m)?)?;
 

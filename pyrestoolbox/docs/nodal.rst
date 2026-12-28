@@ -851,16 +851,18 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
      - IPR curve: {'pwf': [...], 'rate': [...]}
    * - 'converged'
      - bool
-     - True if the VLP/IPR intersection solve converged
+     - True if the VLP and IPR intersect. If not, the rate is 0, the bhp the reservoir pressure, and a producer raises a ``RuntimeWarning`` that the well does not flow at this wellhead pressure
    * - 'stable'
      - bool or None
      - True if the operating point is a stable natural-flow point (VLP rising faster with rate than the IPR, d(VLP - IPR)/dq > 0). None when no point was found, and always None for injection
    * - 'crossings'
      - list
-     - Every VLP/IPR intersection found in the pwf scan, highest rate first, as dicts with 'rate', 'bhp' and 'stable'. A second, lower-rate crossing is the unstable point below which the well loads up and stops flowing (Economides et al. 2013, Petroleum Production Systems, 2nd ed.; Brown 1984, The Technology of Artificial Lift Methods, Vol. 4)
+     - Every VLP/IPR intersection, highest rate first, as dicts with 'rate', 'bhp' and 'stable'. A second, lower-rate crossing is the unstable point below which the well loads up and stops flowing (Economides et al. 2013, Petroleum Production Systems, 2nd ed.; Brown 1984, The Technology of Artificial Lift Methods, Vol. 4)
    * - 'wc'
      - float
      - Oil wells only: the water cut at the operating point
+
+The intersections of a producer are found on pwf, where the inflow rate is known directly: a scan of ``n_points`` pressures (at least 25) and four more towards the pressure at which the rate is 1 STB/d (100 Mscf/d), closer and closer to shut-in. Where the curves come close between two points without crossing, or bend on the way to one, the least distance is searched, as they may cross twice there. Both the least distance and the intersections use Brent's methods (Algorithms for Minimization without Derivatives, Prentice-Hall, 1973). Two intersections can still be missed where the points on both sides show no sign of them, most likely a few psi apart close to a third one; a larger ``n_points`` narrows the gap.
 
 Examples:
 

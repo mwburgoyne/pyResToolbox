@@ -6,6 +6,7 @@ Tests for pyRestoolbox nodal module (VLP/IPR/Nodal Analysis).
 import sys
 import os
 import math
+import numpy as np
 import pytest
 
 # Ensure project parent is on path
@@ -13,7 +14,7 @@ project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(project_root))
 
 from pyrestoolbox.gas import GasPVT, gas_z, gas_ug, gas_den, gas_bg, gas_rate_radial
-from pyrestoolbox.oil import OilPVT, oil_rs, oil_bo, oil_deno, oil_viso
+from pyrestoolbox.oil import OilPVT, oil_rs, oil_bo, oil_deno, oil_rs_bub, oil_viso
 from pyrestoolbox.nodal import (
     WellSegment, Completion, Reservoir, fbhp, fthp, outflow_curve, ipr_curve, operating_point
 )
@@ -555,6 +556,86 @@ def test_operating_point_reports_unstable_crossing():
                                                       metric=True),
                                 metric=True))
     assert [x['stable'] for x in rm['crossings']] == [True, False]
+
+
+def _well_with_a_narrow_window(pr, n_points=25):
+    """35 API oil through 8000 ft of 2.992 in tubing, index 1.5 STB/d/psi, half water."""
+    rsb = oil_rs_bub(api=35, degf=200, pb=2500, sg_sp=0.75, sg_g=0.75, rsmethod='VALMC')
+    h = 1.5 * 1.2 * (np.log(1000 / 0.35) - 0.75) / (0.00708 * 100)
+    return operating_point(
+        200, Completion(tid=2.992, length=8000, tht=100, bht=200, rough=0.0006),
+        Reservoir(pr=pr, degf=200, k=100, h=h, re=1000, rw=0.35), vlpmethod='BB',
+        well_type='oil', gor=600, wc=0.5, api=35, gsg=0.75, sgsp=0.75, pb=2500, rsb=rsb,
+        bo=1.2, uo=1.0, wsg=1.07, water_ipr='fixed', n_points=n_points)
+
+
+def test_operating_point_two_crossings_between_two_scan_points():
+    """The stable and the unstable crossing 26 psi apart lay between two points of the scan,
+    and the well was reported dead; 2 psi more reservoir pressure gave 645 STB/d."""
+    for n in (25, 40):
+        res = _well_with_a_narrow_window(2791, n)
+        assert res['converged'] and res['stable'] is True
+        assert [x['stable'] for x in res['crossings']] == [True, False]
+        # 637.0 and 558.3 STB/d at 2578.6 and 2604.9 psia from a scan of 400 points
+        assert abs(res['crossings'][0]['rate'] - 637.1) < 1 and abs(res['bhp'] - 2578.6) < 0.5
+        assert abs(res['crossings'][1]['rate'] - 558.3) < 1
+        assert abs(res['crossings'][1]['bhp'] - 2604.9) < 0.5
+
+
+def _well_with_three_crossings(n_points=25):
+    return operating_point(
+        700, Completion(tid=3.958, length=11400, tht=90, bht=261, rough=0.0006),
+        Reservoir(pr=5458, degf=261, k=26.7, h=50, re=1500, rw=0.35), vlpmethod='BB',
+        well_type='oil', gor=669, wc=0.684, api=35, gsg=0.75, sgsp=0.75, pb=2893, rsb=582,
+        bo=1.2, uo=1.0, n_points=n_points)
+
+
+def test_operating_point_two_crossings_beside_a_third():
+    """Two crossings between two points of the scan, next to the interval with the third:
+    the stable one at the high rate must not be lost."""
+    fine = _well_with_three_crossings(400)
+    for res in (fine, _well_with_three_crossings()):
+        assert [x['stable'] for x in res['crossings']] == [True, False, True]
+        assert abs(res['rate'] - 1302.9) < 1 and abs(res['bhp'] - 5060.0) < 0.5
+        for x, y in zip(res['crossings'], fine['crossings']):
+            assert abs(x['bhp'] - y['bhp']) < 0.01
+
+
+def test_operating_point_without_a_crossing_warns():
+    with pytest.warns(RuntimeWarning, match='does not flow at this wellhead pressure'):
+        res = _well_with_a_narrow_window(2650)
+    assert res['rate'] == 0 and res['converged'] is False and res['crossings'] == []
+
+
+def test_crossings_python_and_compiled_take_the_same_steps():
+    from pyrestoolbox.nodal._crossings import _crossings_py, crossings
+    xs = [100.0 * i for i in range(11)]
+    cases = [
+        (lambda x: (x - 440) * (x - 455), None, [(440, True), (455, False)]),
+        (lambda x: -(x - 440) * (x - 455), None, [(440, False), (455, True)]),
+        (lambda x: (x - 447) ** 2 + 1, None, []),
+        (lambda x: 5.0 if x < 333.3 else -7.0, None, [(333.3, True)]),
+        (lambda x: x - 200, None, [(200, False)]),
+        (lambda x: (540 - x if x < 580 else x - 620 if x < 660 else 0.2 * (860 - x)), None,
+         [(540, True), (620, False), (860, True)]),
+        (lambda x: 1099 - x, (1099.9, 1100.0), [(1099, True)]),
+        (lambda x: float('nan') if x < 150 else (x - 240) * (x - 260), None,
+         [(240, True), (260, False)]),
+    ]
+    for f, beyond, want in cases:
+        scan, seen = [(x, f(x)) for x in xs], {}
+        for name, search in (('py', _crossings_py), ('used', crossings)):
+            steps = seen[name] = []
+            got = search(scan, beyond, lambda x: steps.append(x) or f(x))
+            assert len(got) == len(want), (name, want, got)
+            for (x, falling, _), (x_w, falling_w) in zip(got, want):
+                assert abs(x - x_w) < 1e-4 and falling is falling_w
+        np.testing.assert_allclose(seen['py'], seen['used'], rtol=1e-12)
+
+    def stops(_x):
+        raise KeyError('stop')
+    with pytest.raises(KeyError):
+        crossings([(0.0, 1.0), (1.0, -1.0)], None, stops)
 
 
 # ============================================================================
