@@ -1462,6 +1462,21 @@ def test_oil_water_column_is_mass_over_volume(method):
     assert abs(sum(out['dp_gravity']) - expected) < 0.02
 
 
+def test_oil_stream_gas_mass_is_the_same_dissolved_or_free():
+    """Mass rate per STB of oil: 350.51 x 0.84985 + 0.0764 x 0.75 x 500 = 326.53 lb at any pressure."""
+    from pyrestoolbox.nodal import nodal as n
+    seen = []
+
+    def gradient(s):
+        seen.append(s['mflow_total'] * 86400 / s['qo_loc'])
+        return 0.35, 0.0, 0.0, 1.0, 0
+
+    n._segment_march_oil(100, 35, 0.75, 2.992, 0.0006, 9000, 150, 150, 1.07, 1000, 500, 0,
+                         2500, 500, 0.65, 1.0, False, math.pi / 2, gradient)
+    assert max(seen) - min(seen) < 1e-3  # 1e-9 MMscf/d floor on free gas
+    assert abs(seen[0] - 326.53) < 0.1   # the march rounds the standard densities
+
+
 # ---------------------------------------------------------------------------
 # Vanishing liquid: every VLP method must approach its dry-gas answer
 # continuously (a trace of water moved WG +62, Gray +10, BB up to +197 psi

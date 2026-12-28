@@ -673,8 +673,9 @@ fn segment_march_oil(
 
         let rho_g = MW_AIR * gsg * p_avg / (zee * R_GAS * temp_r);
 
-        // Live oil carries its dissolved gas (mirrors Python _segment_march_oil)
-        let mflow_o = (osg * RHO_FW * qo * FT3_PER_BBL + RHO_AIR_STC * sgsp * rs_local * qo)
+        // Live oil carries its dissolved gas, counted at gsg like the free gas, so
+        // the gas mass is the same at every depth (mirrors Python _segment_march_oil)
+        let mflow_o = (osg * RHO_FW * qo * FT3_PER_BBL + RHO_AIR_STC * gsg * rs_local * qo)
             / SEC_PER_DAY;
         let mflow_w = wsg * RHO_FW * qw * FT3_PER_BBL / SEC_PER_DAY;
         let mflow_g = RHO_AIR_STC * gsg * qg_mmscfd * 1e6 / SEC_PER_DAY;

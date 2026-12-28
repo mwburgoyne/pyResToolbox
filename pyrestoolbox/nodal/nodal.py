@@ -1885,6 +1885,11 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
         Called at each pressure iteration with a dict containing all
         computed PVT/flow properties for the current segment step.
     grav_mult, fric_mult, recorder, return value: as _segment_march_gas.
+
+    All gas mass, free and dissolved, is counted at gsg, while the oil density
+    keeps sgsp (McCain's correlation is fitted to it). Where the two differ the
+    in-situ oil volume, mass over density, shifts by the ratio of the masses:
+    +1.8% at Rs 800 scf/STB, 35 API, gsg 0.80 and sgsp 0.70.
     """
     tc, pc = _sutton_tc_pc(gsg)
     wc_adj = max(wc, 1e-9)
@@ -1916,11 +1921,10 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
 
         rho_g = _MW_AIR * gsg * p_avg / (zee * _R_GAS * temp_r)
 
-        # Live oil carries its dissolved gas: stock-tank mass plus rs_local
-        # of separator gas, the same basis as the SWMH live-oil density it
-        # is divided by. Without it the in-situ oil rate was the dead-oil one.
+        # Live oil carries its dissolved gas. All gas of the stream, free and
+        # dissolved, is counted at gsg, so its mass is the same at every depth.
         mflow_o = (osg * _RHO_FW * qo * _FT3_PER_BBL
-                   + _RHO_AIR_STC * sgsp * rs_local * qo) / _SEC_PER_DAY
+                   + _RHO_AIR_STC * gsg * rs_local * qo) / _SEC_PER_DAY
         mflow_w = wsg * _RHO_FW * qw * _FT3_PER_BBL / _SEC_PER_DAY
         mflow_g = _RHO_AIR_STC * gsg * qg_mmscfd * 1e6 / _SEC_PER_DAY
         mflow_l = mflow_o + mflow_w
