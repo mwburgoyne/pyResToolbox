@@ -491,6 +491,10 @@ fn march_section(
         let k4 = g(z + h, p_new)?;
         let err = (h * (BS_E[0] * k1.total + BS_E[1] * k2.total + BS_E[2] * k3.total
             + BS_E[3] * k4.total)).abs();
+        // The second estimate sees a sharp change between the 1/2 and 3/4 stages, which the
+        // first can miss. Written as Python's max: a NaN in the first stays.
+        let second = (h * STEP_E2 * (k1.total - 2.0 * k2.total + k4.total)).abs();
+        let err = if second > err { second } else { err };
         let ratio = err / tol(p, p_new);
         let floor = h <= STEP_MIN_FT * (1.0 + 1e-12) || (z + h >= length && h < STEP_MIN_FT);
         if (ratio.is_nan() || ratio > 1.0) && !floor {

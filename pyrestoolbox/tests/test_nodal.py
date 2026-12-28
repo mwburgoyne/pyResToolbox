@@ -610,7 +610,7 @@ def test_operating_point_three_crossings_in_one_interval():
     fine = operating_point(479, c, r, n_points=400, **kw)
     res = operating_point(479, c, r, **kw)
     assert [x['stable'] for x in res['crossings']] == [True, False, True]
-    assert abs(res['rate'] - 264.2) < 0.5 and abs(res['bhp'] - 2498.1) < 0.5
+    assert abs(res['rate'] - 264.9) < 0.5 and abs(res['bhp'] - 2497.8) < 0.5
     for x, y in zip(res['crossings'], fine['crossings']):
         assert abs(x['bhp'] - y['bhp']) < 0.05
 
@@ -1411,6 +1411,18 @@ def test_fbhp_adaptive_step_near_wellhead():
     assert h.min() >= 0.1 - 1e-9 and h.max() <= 500.0 + 1e-9
     assert h[0] < 10.0 and abs(h.sum() - 10000) < 1e-6
     assert abs(r['bhp'] - 4992.43) / 4992.43 < 1e-3
+
+
+def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
+    """Between these rates the BHP falls evenly by 1.3 psi per STB/d. With the error estimate
+    of the pair alone, a long step across the change to bubble flow was accepted at the middle
+    rate only, and the BHP there was 3.8 psi too high."""
+    c = Completion(tid=2.992, length=5170, tht=90, bht=168, rough=0.0006)
+    kw = dict(vlpmethod='HB', well_type='oil', api=35, gsg=0.75, sgsp=0.75, gor=570, wc=0.5,
+              pb=1856, rsb=405)
+    low, mid, high = (fbhp(100, c, qt_stbpd=q, **kw) for q in (263.35937, 263.70947579, 264.05954))
+    assert abs(mid - 1190.646) < 0.05
+    assert abs(mid - (low + high) / 2) < 0.05
 
 
 def test_fbhp_adaptive_step_grows_on_smooth_case():

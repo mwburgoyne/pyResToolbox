@@ -209,6 +209,8 @@ pub const STEP_FAC_MAX: f64 = 10.0;
 pub const BS_C: [f64; 2] = [0.5, 0.75];
 pub const BS_B: [f64; 3] = [2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0];
 pub const BS_E: [f64; 4] = [-5.0 / 72.0, 1.0 / 12.0, 1.0 / 9.0, -1.0 / 8.0];
+/// Weight of the second error estimate, h |k1 - 2 k2 + k4| / 12 (Python _STEP_E2).
+pub const STEP_E2: f64 = 1.0 / 12.0;
 /// Per-step regime codes (Python _REGIME_*): Beggs-Brill patterns 0-3,
 /// Hagedorn-Brown 4 (Orkiszewski bubble flow) or 5, -1 for no regime map.
 pub const REGIME_NONE: i32 = -1;

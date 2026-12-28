@@ -316,8 +316,8 @@ _GRAY_SP_LIQ_FRAC = 1e-6        # v_sg/v_m below this is single-phase liquid (dr
 # Beggs-Brill's friction parameter y = lambda/HL^2 grows without bound, so
 # without the blend a trace of liquid moved dry-gas BHP by up to 16%.
 _LOW_LIQ_LAMBDA = 1e-3
-# Adaptive march (_march_section, Bogacki-Shampine 3(2)): a step is accepted when its
-# embedded error estimate is within _STEP_ATOL + _STEP_RTOL |p| psi. Steps are capped
+# Adaptive march (_march_section, Bogacki-Shampine 3(2)): a step is accepted when the
+# larger of its two error estimates is within _STEP_ATOL + _STEP_RTOL |p| psi. Steps are capped
 # at _STEP_MAX_FT and floored at _STEP_MIN_FT (a floor step is accepted regardless).
 # On 560 test wells rtol 1e-5 / 500 ft held BHP within 0.7 psi of converged marches
 # at 0.74x the gradient evaluations of the former fixed 100-step midpoint march.
@@ -337,6 +337,11 @@ _STEP_FAC_MAX = 10.0
 _BS_C = (0.5, 0.75)
 _BS_B = (2.0 / 9.0, 1.0 / 3.0, 4.0 / 9.0)
 _BS_E = (-5.0 / 72.0, 1.0 / 12.0, 1.0 / 9.0, -1.0 / 8.0)
+# Second estimate: h |k1 - 2 k2 + k4| / 12, the second difference of the gradient at the
+# start, middle and end of the step. Where the gradient is quadratic in depth it equals
+# the first. A sharp change between the 1/2 and 3/4 stages enters the first with a weight
+# of only 1/9 - 1/8 = -1/72, which the smooth part can cancel; it enters this one with 1/12.
+_STEP_E2 = 1.0 / 12.0
 # Floor on the kinetic-energy denominator 1 - Ek (Gray, Beggs-Brill acceleration)
 _EK_DENOM_MIN = 0.1
 # Ek >= 1 is critical (sonic) flow: the acceleration factor 1/(1 - Ek) of Beggs & Brill
@@ -1741,7 +1746,8 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
 
 def _march_section(thp, length, tht, bht, grad, recorder, injection=False):
     """Integrate dp/dz from the section top pressure thp over length ft with the
-    Bogacki-Shampine 3(2) embedded pair and error-controlled step size.
+    Bogacki-Shampine 3(2) embedded pair and error-controlled step size. The step must
+    pass the pair's own error estimate and a second one (_STEP_E2).
 
     grad(p_avg, temp_f) returns the gradient parts (_gradient_parts) at a pressure
     and a temperature linear in depth from tht to bht. Each accepted step records
@@ -1769,6 +1775,7 @@ def _march_section(thp, length, tht, bht, grad, recorder, injection=False):
         p_new = p + h * step[0]
         k4 = g(z + h, p_new)
         err = abs(h * sum(e * k[0] for e, k in zip(_BS_E, (k1, k2, k3, k4))))
+        err = max(err, abs(h * _STEP_E2 * (k1[0] - 2.0 * k2[0] + k4[0])))
         ratio = err / tol(p, p_new)
         floor = h <= _STEP_MIN_FT * (1.0 + 1e-12) or z + h >= length and h < _STEP_MIN_FT
         if not ratio <= 1.0 and not floor:
