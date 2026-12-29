@@ -49,14 +49,20 @@ pub const DG_VISC: f64 = 0.15726; // Viscosity number coefficient
 // December 2026), not taken from any published fit, to a digitisation of the paper's
 // Figs 12, 13 and 9; C1 continuations past the chart ends. Mirrors nodal.py (see the
 // comments there for ranges, errors and end handling).
-pub const CNL_C: [f64; 8] = [-2.741320068, 0.2716278504, -1.145277585, 2.799680226, -3.246150725, 1.954845409, -0.5725591928, 0.0641967938];
+pub const CNL_A0: f64 = -2.7639;
+pub const CNL_A1: f64 = 0.2076;
+pub const CNL_K1: f64 = 3.8502;
+pub const CNL_M1: f64 = 1.8498;
+pub const CNL_A2: f64 = 0.6367;
+pub const CNL_K2: f64 = 1.5645;
+pub const CNL_M2: f64 = 1.8471;
 pub const YL_C: [f64; 8] = [0.01305349555, 0.09846105936, -0.1002174982, 0.4782906094, -0.5900103688, 0.3159554989, -0.07506923581, 0.006514646455];
 pub const CNL_X_LO: f64 = 0.2833012287035497;
 pub const CNL_X_HI: f64 = 2.6794278966121188;
-pub const CNL_Y_LO: f64 = -2.7102585449437613;
-pub const CNL_S_LO: f64 = 0.05849984186388771;
-pub const CNL_Y_HI: f64 = -1.9413146983314236;
-pub const CNL_S_HI: f64 = 0.2950572284586194;
+pub const CNL_Y_LO: f64 = -2.711087259025116;
+pub const CNL_S_LO: f64 = 0.07909985;
+pub const CNL_Y_HI: f64 = -1.9440420566104273;
+pub const CNL_S_HI: f64 = 0.12409594;
 pub const CNL_END_DLOG: f64 = 0.01;
 pub const HB_LF1_MIN: f64 = 0.388900;
 pub const HB_LF1_MAX: f64 = 3.682778;

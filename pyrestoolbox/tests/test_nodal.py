@@ -1189,7 +1189,7 @@ def test_gray_no_friction_spike_at_low_velocity():
 
 def test_operating_point_converges_across_vlp_step():
     """Beggs-Brill BHP stepped 0.8 psi at 1389.50 STB/d and the inflow line crossed inside the
-    step (0.11 psi or less near here since the march has its second error estimate, 3.10.4). The residual-only bisection stop never reached 1e-4 psi
+    step (0.11 psi or less near here since the march has its second error estimate, 3.10.5). The residual-only bisection stop never reached 1e-4 psi
     and operating_point returned rate 0, converged=False (review 2026-10-31)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.441, length=8000, tht=90, bht=200, rough=0.0006)
@@ -1203,13 +1203,13 @@ def test_operating_point_converges_across_vlp_step():
 def test_hb_chart_fits_held_at_chart_limits():
     """The Hagedorn-Brown CNL fit fell past N_L 0.4 where the chart is flat; holding the
     chart inputs at their limits moves this 15 API case from 3118.5 to 3175.2 psia
-    (3174.2 with Churchill transition friction; 3215.8 with the holdup charts refitted to
+    (3174.2 with Churchill transition friction; 3214.9 with the holdup charts refitted to
     the 1965 paper, December 2026)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.992, length=8000, tht=100, bht=200)
     bhp = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=1000,
                      gor=100, wc=0, pb=3000, rsb=100, api=15)
-    assert abs(bhp - 3215.82) < 0.5
+    assert abs(bhp - 3214.88) < 0.5
 
 
 # Hagedorn and Brown (1965) chart readings (Figs 12, 13, 9), from a digitisation of the
@@ -1230,7 +1230,7 @@ def test_hb_chart_fits_match_paper():
     import math
     from pyrestoolbox.nodal import nodal as nd
     for nl, cnl in _HB_FIG12:
-        assert abs(nd._hb_cnl_log(math.log10(nl) + 3.0) - math.log10(cnl)) < 0.012
+        assert abs(nd._hb_cnl_log(math.log10(nl) + 3.0) - math.log10(cnl)) < 0.007
     for x1, hl in _HB_FIG13:
         assert abs(nd._hb_yl_psi(math.log10(x1) + 6.0) - hl) < 0.01
     for x2, psi in _HB_FIG9:
@@ -1422,7 +1422,7 @@ def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
     kw = dict(vlpmethod='HB', well_type='oil', api=35, gsg=0.75, sgsp=0.75, gor=570, wc=0.5,
               pb=1856, rsb=405)
     low, mid, high = (fbhp(100, c, qt_stbpd=q, **kw) for q in (263.35937, 263.70947579, 264.05954))
-    assert abs(mid - 1190.646) < 0.05
+    assert abs(mid - 1191.305) < 0.05
     assert abs(mid - (low + high) / 2) < 0.05
 
 
@@ -1659,7 +1659,7 @@ def test_producer_critical_flow_warns_once():
         b200 = fbhp(thp=200, completion=comp, qg_mscfd=10000, **kw)
     crit = [x for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1
-    assert abs(b50 - 1895.5741) < 1e-3 and abs(b200 - 1903.0852) < 1e-3
+    assert abs(b50 - 1896.5851) < 1e-3 and abs(b200 - 1904.0747) < 1e-3
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)
@@ -1686,7 +1686,7 @@ def test_gas_inflow_uses_the_methods_of_its_gas_pvt(kw):
 
 
 # Injectors: the reservoir takes fluid at a pwf above its own pressure. The producer's
-# inflow was used until 3.10.4.
+# inflow was used until 3.10.5.
 _INJ_TUBING = dict(tid=2.992, length=8000, tht=90, bht=200, rough=0.0006)
 
 

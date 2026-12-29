@@ -204,7 +204,8 @@ fn hb_cnl_log(x1: f64) -> f64 {
     } else if x1 > CNL_X_HI {
         hb_saturate(CNL_Y_HI, CNL_S_HI, x1 - CNL_X_HI, CNL_END_DLOG)
     } else {
-        hb_poly(&CNL_C, x1)
+        CNL_A0 + CNL_A1 * (-(-CNL_K1 * (x1 - CNL_M1)).exp()).exp()
+            + CNL_A2 * (1.0 - (-(CNL_K2 * (x1 - CNL_M2)).exp()).exp())
     }
 }
 

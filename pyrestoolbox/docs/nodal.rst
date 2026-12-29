@@ -523,7 +523,7 @@ Gas well:
     >>> from pyrestoolbox import nodal
     >>> c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    961.6673629456953
+    961.4246787783251
 
 Oil well:
 
@@ -531,7 +531,7 @@ Oil well:
 
     >>> c = nodal.Completion(tid=2.441, length=8000, tht=100, bht=180)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65, pb=2500, rsb=500, sgsp=0.65, api=35)
-    1968.2819960371726
+    1967.7704997036794
 
 Oil well using OilPVT object:
 
@@ -540,7 +540,7 @@ Oil well using OilPVT object:
     >>> from pyrestoolbox import oil
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', oil_pvt=opvt, qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65)
-    1969.3100904312337
+    1968.7951198171427
 
 Deviated well using WellSegment:
 
@@ -549,7 +549,7 @@ Deviated well using WellSegment:
     >>> segs = [nodal.WellSegment(md=5000, id=2.441, deviation=0), nodal.WellSegment(md=5000, id=2.441, deviation=45)]
     >>> c_dev = nodal.Completion(segments=segs, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c_dev, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    914.0903499529585
+    913.9640969339213
 
 .. note::
 
@@ -704,7 +704,7 @@ For gas wells, uses pseudopressure deliverability via ``gas.gas_rate_radial()``.
 
 For oil wells with OilPVT: oil uses Darcy above Pb and Vogel (1968) below Pb. Without OilPVT: simple Darcy. Returns total liquid rates in STB/d, the quantity ``fbhp`` takes as ``qt_stbpd``, with the water cut at each point in ``'wc'``.
 
-Water inflow: its productivity is ``wc/(1 - wc)`` times the oil's, so ``wc`` is the water cut at small drawdown. Above Pb water is linear and the water cut stays at ``wc``. Below Pb the default ``water_ipr='wiggins'`` gives water the Wiggins (1994) three-phase water IPR, q_w/q_w,max = 1 - 0.72 (pwf/Pb) - 0.28 (pwf/Pb)^2 (SPE Res Eng 9(3), 181-182, doi:10.2118/25458-PA), joined to the linear part with continuous slope (q_w,max = J_w Pb/1.28, as Vogel's 1.8 for oil). Free gas below Pb cuts oil mobility more than water's, so the water cut rises with drawdown. Wiggins' curves are regressions on simulated boundary-dominated, three-phase radial flow (average absolute error 6.2% for water); they do not describe coning or water drive. ``water_ipr='fixed'`` holds the water cut at ``wc`` at every pwf, which was the only behaviour before 3.10.4.
+Water inflow: its productivity is ``wc/(1 - wc)`` times the oil's, so ``wc`` is the water cut at small drawdown. Above Pb water is linear and the water cut stays at ``wc``. Below Pb the default ``water_ipr='wiggins'`` gives water the Wiggins (1994) three-phase water IPR, q_w/q_w,max = 1 - 0.72 (pwf/Pb) - 0.28 (pwf/Pb)^2 (SPE Res Eng 9(3), 181-182, doi:10.2118/25458-PA), joined to the linear part with continuous slope (q_w,max = J_w Pb/1.28, as Vogel's 1.8 for oil). Free gas below Pb cuts oil mobility more than water's, so the water cut rises with drawdown. Wiggins' curves are regressions on simulated boundary-dominated, three-phase radial flow (average absolute error 6.2% for water); they do not describe coning or water drive. ``water_ipr='fixed'`` holds the water cut at ``wc`` at every pwf, which was the only behaviour before 3.10.5.
 
 .. note::
 
@@ -1461,14 +1461,14 @@ Examples:
     >>> from pyrestoolbox import nodal
     >>> c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    961.6673629456953
+    961.4246787783251
 
 Comparing all four VLP methods for the same gas well:
 
 .. code-block:: python
 
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    961.6673629456953
+    961.4246787783251
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='WG', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
     1118.4969726772263
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='GRAY', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)

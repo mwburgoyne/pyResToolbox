@@ -195,15 +195,25 @@ _DG_VISC = 0.15726              # Viscosity number coefficient
 # Newton-type solvers built on the gradient see no kinks: past a chart end a fit
 # continues as y_e + s_e T (1 - exp(-(x - x_e)/T)), matching the end value y_e and slope
 # s_e and saturating at y_e + s_e T (_hb_saturate).
-# Fig. 12: log10 CNL = poly(log10 N_L + 3) on the chart's N_L 0.00192-0.478 (max error
-# 0.011, mean 0.003 log10); past each end it moves at most _CNL_END_DLOG further.
-_CNL_C = (-2.741320068, 0.2716278504, -1.145277585, 2.799680226, -3.246150725, 1.954845409, -0.5725591928, 0.0641967938)
+# Fig. 12: log10 CNL is a Gompertz curve, slow to level off at the top, plus a reversed one,
+# which levels off sharply: with x = log10 N_L + 3,
+# A0 + A1 exp(-exp(-K1 (x - M1))) + A2 [1 - exp(-exp(K2 (x - M2)))]
+# on the chart's N_L 0.00192-0.478 (max error 0.0064, mean 0.0011 log10; the columns at
+# the chart's five plotted circles, where the trace follows the circle, are left out).
+# It rises everywhere; past each end it moves at most _CNL_END_DLOG further.
+_CNL_A0 = -2.7639
+_CNL_A1 = 0.2076
+_CNL_K1 = 3.8502
+_CNL_M1 = 1.8498
+_CNL_A2 = 0.6367
+_CNL_K2 = 1.5645
+_CNL_M2 = 1.8471
 _CNL_X_LO = 0.2833012287035497     # log10(0.00192) + 3
 _CNL_X_HI = 2.6794278966121188      # log10(0.478) + 3
-_CNL_Y_LO = -2.7102585449437613     # fit value and slope at the chart ends
-_CNL_S_LO = 0.05849984186388771
-_CNL_Y_HI = -1.9413146983314236
-_CNL_S_HI = 0.2950572284586194
+_CNL_Y_LO = -2.711087259025116      # fit value and slope at the chart ends
+_CNL_S_LO = 0.07909985
+_CNL_Y_HI = -1.9440420566104273
+_CNL_S_HI = 0.12409594
 _CNL_END_DLOG = 0.01             # reading accuracy of Fig. 12
 # Fig. 13: H_L/psi = poly(log10 X1 + 6) on the chart's X1 2.45e-6 to 4.82e-3 (max error
 # 0.0083, mean 0.0025), with its slope at the chart start constrained to the chart's own
@@ -1287,7 +1297,8 @@ def _hb_cnl_log(x1):
         return _hb_saturate(_CNL_Y_LO, _CNL_S_LO, x1 - _CNL_X_LO, _CNL_END_DLOG)
     if x1 > _CNL_X_HI:
         return _hb_saturate(_CNL_Y_HI, _CNL_S_HI, x1 - _CNL_X_HI, _CNL_END_DLOG)
-    return _hb_poly(_CNL_C, x1)
+    return (_CNL_A0 + _CNL_A1 * math.exp(-math.exp(-_CNL_K1 * (x1 - _CNL_M1)))
+            + _CNL_A2 * (1.0 - math.exp(-math.exp(_CNL_K2 * (x1 - _CNL_M2)))))
 
 
 def _hb_yl_psi(lf1):
@@ -2760,7 +2771,7 @@ def ipr_curve(reservoir: 'Reservoir', well_type: str = 'gas',
         water_ipr: Water inflow below Pb for oil wells with oil_pvt. 'wiggins' (default):
             the Wiggins (1994) three-phase water IPR, so the water cut rises with
             drawdown below Pb (returned per point as 'wc'). 'fixed': water cut wc at
-            every pwf (the behaviour before 3.10.4). Same above Pb and without oil_pvt
+            every pwf (the behaviour before 3.10.5). Same above Pb and without oil_pvt
         wsg: Water specific gravity (accepted for signature compatibility; not used
             by the IPR)
         bo: Oil FVF (rb/stb | rm3/sm3). Used for oil/water wells if oil_pvt not provided
