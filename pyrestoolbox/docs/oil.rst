@@ -1052,7 +1052,7 @@ pyrestoolbox.oil.make_bot_og
 
 .. code-block:: python
 
-    make_bot_og(pi, api, degf, sg_g, pmax, pb =0, rsb =0, pmin =25, nrows = 20, wt =0, ch4_sat =0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN') -> dict
+    make_bot_og(pi, api, degf, sg_g, pmax, pb =0, rsb =0, pmin =25, nrows = 20, wt =0, ch4_sat =0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN', ch4method='SW') -> dict
 
 Creates data required for Oil-Gas-Water black oil tables. Returns dictionary of results, with index:
  - bot: Pandas table of blackoil data (for PVTO == False), or Saturated properties to pmax (if PVTO == True)
@@ -1109,6 +1109,9 @@ If user species Pb or Rsb only, the corresponding property will be calculated. I
    * - ch4_sat
      - float
      - Degree of methane saturation in the brine (0 - 1)
+   * - ch4method
+     - str
+     - Methane solubility in the brine, 'SW' (Soreide-Whitson, default) or 'DUAN'. See ``brine.brine_props``
    * - comethod
      - string or co_method
      - The method of Compressibility calculation to be employed. `Calculation Methods and Class Objects`_.

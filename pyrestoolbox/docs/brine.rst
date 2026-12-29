@@ -76,7 +76,7 @@ pyrestoolbox.brine.brine_props
 
 .. code-block:: python
 
-    brine_props(p, degf, wt=0, ch4_sat=0, metric=False) -> tuple
+    brine_props(p, degf, wt=0, ch4_sat=0, metric=False, ch4method='SW') -> tuple
 
 .. list-table:: Inputs
    :widths: 10 15 40
@@ -100,6 +100,9 @@ pyrestoolbox.brine.brine_props
    * - metric
      - bool
      - If True, treats input pressure & temperature as metric, otherwise treats as Field units. Default False
+   * - ch4method
+     - str
+     - Methane solubility. 'SW' (default): Soreide-Whitson flash, as ``SoreideWhitson`` with its defaults. 'DUAN': the Duan-Mao form in McCain, Spivey & Lenn (Eqs 4.15-4.18), the default through 3.10.5. Keyword only
 
 .. list-table:: Returns (tuple)
    :widths: 10 15 40
@@ -130,6 +133,38 @@ correction. Before 3.7.4 it returned the gas-free viscosity even at
 its full size. Expect the reported viscosity to rise by up to a few percent at
 high methane saturation; density, Bw, Cw and Rsw are unchanged.
 
+**Changed after 3.10.5:** methane solubility comes from the Soreide-Whitson flash.
+The earlier form is a quadratic in the logarithm of pressure and does not follow
+Henry's law at low pressure. Mean absolute error against measured solubility:
+
+.. list-table::
+   :widths: 40 12 12 12
+   :header-rows: 1
+
+   * - Data
+     - Points
+     - 'SW'
+     - 'DUAN'
+   * - Fresh water, 1 atm of methane, 5-35 deg C (Wen & Hung 1970)
+     - 4
+     - 1.4%
+     - 33.6%
+   * - Fresh water, 22-1640 bar, to 200 deg C (five sources)
+     - 118
+     - 4.1%
+     - 4.4%
+   * - 1 and 4 mol/kg NaCl, 100-616 bar, 51-125 deg C (O'Sullivan & Smith 1970)
+     - 32
+     - 6.5%
+     - 18.2%
+
+The 'SW' salt term reproduces the salting-out coefficient of Soreide & Whitson (1992,
+Eq. 8), without an adjustment for methane. Blount & Price (1982), not used here because
+its compiled salinities and solubilities are too high, lies closer to 'DUAN' above 1
+mol/kg. Below twice
+the vapour pressure of water 'SW' takes solubility as proportional to the pressure
+above the vapour pressure. Above 200 deg C it is extrapolated.
+
 Examples:
 
 .. code-block:: python
@@ -142,12 +177,12 @@ Examples:
     >>> print('Cw_usat:', cw[0])
     >>> print('Cw_sat:', cw[1])
     >>> print('Rsw:', rsw)
-    Bw: 1.0152005799432318
-    SGw: 0.9950108380379709
-    Visw: 0.5047732519299403
-    Cw_usat: 2.9696277255527504e-06
-    Cw_sat: 0.0001539877228225709
-    Rsw: 1.2567682353688225
+    Bw: 1.015195299546271
+    SGw: 0.995013829171151
+    Visw: 0.5047246298320731
+    Cw_usat: 2.96963787711429e-06
+    Cw_sat: 0.00013975438736827438
+    Rsw: 1.2384280389677467
 
 .. note::
 
@@ -279,7 +314,7 @@ pyrestoolbox.brine.make_pvtw_table
 
 .. code-block:: python
 
-    make_pvtw_table(pi, degf, wt=0, ch4_sat=0, pmin=500, pmax=10000, nrows=20, export=False, metric=False) -> dict
+    make_pvtw_table(pi, degf, wt=0, ch4_sat=0, pmin=500, pmax=10000, nrows=20, export=False, metric=False, ch4method='SW') -> dict
 
 Generates a PVTW (water PVT) table over a pressure range using brine_props (IAPWS-IF97 freshwater with Spivey salt correction).
 Optionally exports ECLIPSE PVTW keyword file and Excel spreadsheet.
@@ -303,6 +338,9 @@ Optionally exports ECLIPSE PVTW keyword file and Excel spreadsheet.
    * - ch4_sat
      - float
      - Degree of methane saturation (0 - 1). Default 0
+   * - ch4method
+     - str
+     - Methane solubility, 'SW' (default) or 'DUAN', as ``brine_props``
    * - pmin
      - float
      - Minimum table pressure (psia, or barsa if metric=True). Default 500

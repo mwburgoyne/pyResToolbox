@@ -520,6 +520,68 @@ def test_spycher_blend_continuity():
         assert jump < 3e-3, f"xCO2 jump {jump:.4%} across {lo}->{hi} degC"
 
 
+# =============================================================================
+# Methane solubility of brine_props (ch4method)
+# =============================================================================
+
+def _rsw(p_bar, degc, wt=0.0, **kw):
+    return brine.brine_props(p=p_bar, degf=degc, wt=wt, ch4_sat=1.0, metric=True, **kw)[4]
+
+
+def _rsw_from_molality(mch4, wt=0.0):
+    """sm3/sm3 from g-mol/kg water, by hand: ideal gas at 60 degF and 1 atm, brine density at 15 degC."""
+    density = brine.brine_props(p=1.01325, degf=15.0, wt=wt, metric=True)[1]
+    return mch4 * (1 - wt / 100) * density * 8.314462 * 288.7056 / 101.325 * 0.998
+
+
+@pytest.mark.parametrize("degc, cm3, p_bar", [(5, 49.48, 1.0220), (15, 38.49, 1.0303), (25, 31.35, 1.0449), (35, 26.51, 1.0695)])
+def test_brine_props_ch4_wen_hung(degc, cm3, p_bar):
+    """Wen & Hung (1970), J. Phys. Chem. 74:170: cm3 of methane (0 degC, 1 atm) in a kg of water under 1 atm of methane."""
+    want = _rsw_from_molality(cm3 / 22414)
+    assert abs(_rsw(p_bar, degc) / want - 1) < 0.03
+    assert _rsw(p_bar, degc, ch4method='DUAN') / want < 0.70
+
+
+@pytest.mark.parametrize("degc, p_bar, molal, x", [
+    (51.5, 101.33, 1.0, 0.001095), (51.5, 607.95, 1.0, 0.003125), (102.5, 203.66, 1.0, 0.001723), (125.0, 309.04, 4.0, 0.001077)])
+def test_brine_props_ch4_in_brine(degc, p_bar, molal, x):
+    """O'Sullivan & Smith (1970), J. Phys. Chem. 74:1460, mole fraction as moles of methane per mole of methane and water."""
+    wt = 100 * molal * 58.4428 / (1000 + molal * 58.4428)
+    want = _rsw_from_molality(x / (1 - x) * 55.508, wt)
+    assert abs(_rsw(p_bar, degc, wt) / want - 1) < 0.12
+
+
+def test_brine_props_ch4_equals_soreide_whitson():
+    mix = brine.SoreideWhitson(pres=200, temp=90, ppm=50000, sg=0.5537, metric=True)
+    assert abs(_rsw(200, 90, 5.0) / mix.Rs_total - 1) < 0.01
+
+
+def test_brine_props_ch4_near_vapour_pressure():
+    """No methane at the vapour pressure of water, no step at the join with the flash, no failure close to it."""
+    psat = 14.7101  # psia at 212 degF, steam tables
+    r = [brine.brine_props(p=psat * f, degf=212, wt=0, ch4_sat=1.0)[4] for f in (0.9, 1.0001, 1.5, 1.9999, 2.002, 3.0)]
+    assert r[0] == 0 and all(a < b for a, b in zip(r, r[1:]))
+    assert r[4] / r[3] - 1 < 0.01
+
+
+def test_brine_props_ch4_duan_is_the_earlier_default():
+    bw, lden, visw, cw, rsw = brine.brine_props(p=160, degf=135, wt=1.5, ch4_sat=1.0, ch4method='DUAN')
+    want = (1.0152005799432318, 0.9950108380379709, 0.5047732519299403, 2.9696277255527504e-06, 0.0001539877228225709, 1.2567682353688225)
+    assert (bw, lden, visw, *cw, rsw) == pytest.approx(want, rel=2e-6)
+
+
+def test_brine_props_ch4_tables_take_the_method():
+    from pyrestoolbox import simtools
+    a, b = (simtools.make_pvtw_table(pi=3000, degf=200, wt=5, ch4_sat=1, ch4method=m)['rsw_ref'] for m in ('SW', 'DUAN'))
+    assert a != b and b == brine.brine_props(p=3000, degf=200, wt=5, ch4_sat=1, ch4method='DUAN')[4]
+    c, d = (simtools.make_bot_og(pi=3000, api=35, degf=200, sg_g=0.7, pmax=4000, pb=2000, wt=5, ch4_sat=1, ch4method=m) for m in ('SW', 'DUAN'))
+    assert c['denw'] != d['denw']
+
+
+def test_brine_props_ch4_method_refused():
+    with pytest.raises(ValueError, match="ch4method"):
+        brine.brine_props(p=3000, degf=200, wt=0, ch4_sat=1, ch4method='HENRY')
+
 
 if __name__ == '__main__':
     print("=" * 70)

@@ -45,6 +45,7 @@ from typing import Tuple
 
 import pyrestoolbox.gas as gas # Needed for Z-Factor
 from pyrestoolbox.shared_fns import halley_solve_cubic, validate_pe_inputs
+from pyrestoolbox.validate import validate_methods
 from pyrestoolbox.constants import (psc, tsc, MW_CO2, MW_H2S, MW_N2, MW_AIR, MW_H2, MW_HE,
                                     BAR_TO_PSI, degc_to_degf,
                                     INVPSI_TO_INVBAR, SCF_PER_STB_TO_SM3_PER_SM3)
@@ -139,8 +140,62 @@ def _check_salt_and_ch4_sat(wt, ch4_sat):
         raise ValueError(f"ch4_sat is a degree of saturation and must be in [0, 1], got {ch4_sat}")
 
 
+# Methane solubility by Soreide-Whitson (ch4method='SW')
+_SW_HENRY_LIMIT = 2.0    # times the vapour pressure of water; below it the solubility is linear in the pressure above the vapour pressure
+_SW_SLOPE_STEP = 1e-3    # relative pressure step of the central difference
+
+
+def _ch4_solubility_sw(Mpa, degk, wt, vap_pressure):
+    """Methane solubility (g-mol/kg H2O) and d(ln solubility)/dP (1/MPa) by the default SoreideWhitson flash.
+
+    The flash has a vapour pressure of water of its own, up to some % off the steam tables', and finds no
+    split where the pressure lies between the two. Close to it Henry's law takes over."""
+    def molality(mpa):
+        x, _ = _calc_gas_brine_equilibrium(
+            salinity_wt_pct=wt, temperature_F=(degk - 273.15) * 1.8 + 32, pressure_psia=mpa * 10 * BAR_TO_PSI,
+            y_CH4=1.0, method='flash', salinity_method='embedded', framework='default')
+        return x['CH4'] / (1 - x['CH4']) * 1000 / MWWAT
+
+    limit = _SW_HENRY_LIMIT * vap_pressure
+    if Mpa < limit:
+        over = Mpa - vap_pressure
+        return molality(limit) * over / (limit - vap_pressure), 1 / over
+    up, down = 1 + _SW_SLOPE_STEP, 1 - _SW_SLOPE_STEP
+    return molality(Mpa), np.log(molality(Mpa * up) / molality(Mpa * down)) / (Mpa * (up - down))
+
+
+def _ch4_solubility_duan(Mpa, degc, m, vap_pressure):
+    """Methane solubility (g-mol/kg H2O) and d(ln solubility)/dP (1/MPa) by McCain, Spivey & Lenn Eqs 4.15 to 4.18 and 4.33.
+
+    A quadratic in the logarithm of pressure: at 1 atm and 5 to 35 deg C it lies 33 to 35% under the
+    measurements of Wen & Hung (1970)."""
+    degk = degc + 273.15
+    A_t, B_t, C_t = _Eq41(degc, _DUAN_A), _Eq41(degc, _DUAN_B), _Eq41(degc, _DUAN_C)
+    ln_over = np.log(Mpa - vap_pressure)
+    mch4w = np.exp(A_t * np.power(ln_over, 2) + B_t * ln_over + C_t)  # Eq 4.15
+    lam = _DUAN_LAMBDA
+    lambda_ch4Na = lam[1] + lam[2] * degk + (lam[3] / degk) + lam[6] * Mpa + lam[10] * Mpa * Mpa
+    dlambdadptm = lam[6] + 2 * lam[10] * Mpa  # Eq 4.20
+    mch4b = mch4w * np.exp(-2 * lambda_ch4Na * m - _DUAN_ETA[1] * m * m)  # Eq 4.18
+    return mch4b, (2 * A_t * ln_over + B_t) / (Mpa - vap_pressure) - 2 * m * dlambdadptm
+
+
+def _dissolved_ch4(ch4method, ch4_sat, Mpa, degc, wt, m, vap_pressure):
+    """Dissolved methane (g-mol/kg H2O) at the given degree of saturation, and d(ln solubility)/dP (1/MPa).
+
+    At or below the vapour pressure of water no free methane phase can exist, so nothing dissolves."""
+    if ch4_sat == 0 or Mpa <= vap_pressure:
+        return 0.0, 0.0
+    if ch4method.name == 'SW':
+        mch4b, slope = _ch4_solubility_sw(Mpa, degc + 273.15, wt, vap_pressure)
+    else:
+        mch4b, slope = _ch4_solubility_duan(Mpa, degc, m, vap_pressure)
+    return ch4_sat * mch4b, slope
+
+
 def brine_props(p: float = None, degf: float = None, wt: float = None, ch4_sat: float=0,
-                metric: bool = False, *, pres: float = None, temp: float = None, ppm: float = None) -> Tuple:
+                metric: bool = False, *, pres: float = None, temp: float = None, ppm: float = None,
+                ch4method: str = 'SW') -> Tuple:
     """ Calculates Brine properties from modified Spivey Correlation per McCain Petroleum Reservoir Fluid Properties pg 160
         Returns Tuple of (Bw (rb/stb | rm3/sm3), Density (sg), viscosity (cP), Compressibility (1/psi | 1/bar), Rw GOR (scf/stb | sm3/sm3))
         p: Pressure (psia | barsa). Alias: pres
@@ -148,6 +203,8 @@ def brine_props(p: float = None, degf: float = None, wt: float = None, ch4_sat: 
         wt: Salt wt% (0-100). Alias: ppm (auto-converted: wt = ppm / 10000)
         ch4_sat: Degree of methane saturation (0 - 1)
         metric: If True, inputs/outputs in Eclipse METRIC units (barsa, degC, 1/bar, sm3/sm3). Default False (oilfield).
+        ch4method: Methane solubility. 'SW': Soreide-Whitson flash, as SoreideWhitson with its defaults.
+                   'DUAN': Duan & Mao form of McCain et al., too low under some 5 bar (default before).
 
         Pressure limit: freshwater density uses IAPWS-IF97 Region 1, which is valid
         to 100 MPa (14,503 psia). Higher pressures raise ValueError.
@@ -168,6 +225,7 @@ def brine_props(p: float = None, degf: float = None, wt: float = None, ch4_sat: 
         degf = degc_to_degf(degf)
     validate_pe_inputs(p=p, degf=degf)
     _check_salt_and_ch4_sat(wt, ch4_sat)
+    ch4method = validate_methods(["ch4method"], [ch4method])
 
     Eq41 = _Eq41
 
@@ -272,40 +330,10 @@ def brine_props(p: float = None, degf: float = None, wt: float = None, ch4_sat: 
     )  # Eq 4.13
     vap_pressure = np.exp(ln_vap_ratio) * _IAPWS_PC_MPA
 
-    a_coefic = _DUAN_A
-    b_coefic = _DUAN_B
-    c_coefic = _DUAN_C
-
-    A_t = Eq41(degc, a_coefic)
-    B_t = Eq41(degc, b_coefic)
-    C_t = Eq41(degc, c_coefic)
-
-    # Eq 4.15 requires p above the water vapour pressure. Below it, no free
-    # methane phase can exist, so methane solubility is zero. (np.log of a
-    # negative argument returns nan rather than raising, so guard explicitly.)
-    if Mpa > vap_pressure:
-        mch4w = np.exp(A_t * np.power(np.log(Mpa - vap_pressure), 2) + B_t * np.log(Mpa - vap_pressure) + C_t)  # Eq 4.15
-    else:
-        mch4w = 0.0
-
+    mch4, dln_mch4_dp = _dissolved_ch4(ch4method, ch4_sat, Mpa, degc, wt, m, vap_pressure)
 
     u_arr = _DUAN_U
     lambda_arr = _DUAN_LAMBDA
-    eta_arr = _DUAN_ETA
-
-    lambda_ch4Na = (
-        lambda_arr[1]
-        + lambda_arr[2] * degk
-        + (lambda_arr[3] / degk)
-        + lambda_arr[6] * Mpa
-        + lambda_arr[10] * Mpa * Mpa
-    )
-    Eta_ch4Na = eta_arr[1]
-    mch4b = mch4w * np.exp(
-        -2 * lambda_ch4Na * m - Eta_ch4Na * m * m
-    )  # Eq 4.18 - Methane solubility in brine (g-mol/kg H2O)
-
-    mch4 = ch4_sat * mch4b  # Fraction of saturated methane solubility
 
     dudptm = (
         u_arr[6]
@@ -334,16 +362,7 @@ def brine_props(p: float = None, degf: float = None, wt: float = None, ch4_sat: 
     cwu = -((1000 + m * 58.4428) * dvbdp + mch4 * dVmch4dp) / (
         (1000 + m * 58.4428) * vb0 + (mch4 * Vmch4b)
     )  # Eq 4.32 -- Undersaturated brine Compressibility (Mpa-1)
-    # Eq 4.33: d(mch4b)/dP from the chain rule on Eqs 4.15 and 4.18:
-    #   mch4b = exp(A*ln(P-Pv)^2 + B*ln(P-Pv) + C) * exp(-2*lambda(P)*m - eta*m^2)
-    #   d(ln mch4b)/dP = (2*A*ln(P-Pv) + B)/(P-Pv) - 2*m*dlambda/dP
-    if Mpa > vap_pressure:
-        satdmch4dp = mch4 * (
-            (2 * A_t * np.log(Mpa - vap_pressure) + B_t) / (Mpa - vap_pressure)
-            - 2 * m * dlambdadptm
-        )  # Eq 4.33
-    else:
-        satdmch4dp = 0.0
+    satdmch4dp = mch4 * dln_mch4_dp  # Eq 4.33
 
     zee = gas.gas_z(p=p, sg=_SG_METHANE, degf=degf, zmethod='BNS', cmethod='BNS',
                     co2=0, h2s=0, n2=0, h2=0)  # Z-Factor of pure methane

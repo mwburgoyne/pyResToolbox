@@ -62,7 +62,7 @@ def _resolve_pb_rsb(pb, rsb, degf, api, sg_sp, sg_g, pvto, pmax,
 def _build_bot_tables(pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
                       api, degf, pvto, wt, ch4_sat,
                       zmethod, rsmethod, cmethod, denomethod, bomethod, pbmethod,
-                      vis_frac=1.0, uusmethod='STAN'):
+                      vis_frac=1.0, uusmethod='STAN', ch4method='SW'):
     """Compute all PVT properties over the pressure array.
 
     Returns (rss, bos, denos, uos, co, gz, gfvf, cg, visg, bws, visws,
@@ -126,7 +126,7 @@ def _build_bot_tables(pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
         )
         cg.append(gas.gas_cg(p=p, sg=sg_g, degf=degf, cmethod=cmethod))
         bw, _lden, visw, _cw, _rsw = brine.brine_props(
-            p=p, degf=degf, wt=wt, ch4_sat=ch4_sat
+            p=p, degf=degf, wt=wt, ch4_sat=ch4_sat, ch4method=ch4method
         )
         bws.append(bw)
         visws.append(visw)
@@ -172,7 +172,7 @@ def _format_bot_results(pressures, rss, bos, denos, uos, co, gz, gfvf, cg,
                         visg, bws, visws, usat_p, usat_bo, usat_uo,
                         sg_o, sg_g, pi, degf, wt, ch4_sat, pb_i, rsb_i,
                         rsb_frac, pvto, export, zmethod, cmethod,
-                        vis_frac=1.0):
+                        vis_frac=1.0, ch4method='SW'):
     """Assemble DataFrame, optionally export Eclipse files, and return results dict."""
     import pandas as pd  # Local imports keep `import pyrestoolbox.oil` light
     from tabulate import tabulate
@@ -184,7 +184,7 @@ def _format_bot_results(pressures, rss, bos, denos, uos, co, gz, gfvf, cg,
         p=psc, sg=sg_g, degf=tsc, zmethod=zmethod, cmethod=cmethod
     )
     bw, lden, visw, cw_list, _rsw = brine.brine_props(
-        p=pi, degf=degf, wt=wt, ch4_sat=ch4_sat
+        p=pi, degf=degf, wt=wt, ch4_sat=ch4_sat, ch4method=ch4method
     )
     res_denw = lden * WDEN
     res_cw = cw_list[0]  # Undersaturated compressibility for BOT

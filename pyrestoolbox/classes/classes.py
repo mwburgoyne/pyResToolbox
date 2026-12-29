@@ -38,6 +38,7 @@ kr_table      Relative permeability table type (SWOF, SGOF, SGWFN)
 vlp_method    VLP multiphase flow correlation (HB, WG, GRAY, BB)
 ift_method    Gas-oil interfacial tension method (DENS, AM)
 hb_charts     Hagedorn-Brown holdup chart fits (CURVES, POLY)
+ch4_method    Methane solubility in brine_props (SW, DUAN)
 hyd_method    Hydrate formation correlation (MOTIEE, TOWLER)
 inhibitor     Thermodynamic hydrate inhibitor (MEOH, MEG, DEG, TEG, ETOH)
 
@@ -50,7 +51,7 @@ __all__ = [
     'z_method', 'c_method', 'pb_method', 'rs_method', 'bo_method',
     'uo_method', 'deno_method', 'co_method', 'kr_family', 'kr_table',
     'vlp_method', 'hyd_method', 'inhibitor', 'class_dic',
-    'uus_method', 'ift_method', 'hb_charts',
+    'uus_method', 'ift_method', 'hb_charts', 'ch4_method',
 ]
 
 from enum import Enum
@@ -118,6 +119,10 @@ class hb_charts(Enum):  # Fits to the Hagedorn-Brown (1965) holdup charts
     CURVES = 0  # Sums of sigmoids fitted to the 1965 charts
     POLY = 1    # Quartic polynomials of 3.10.3 and earlier
 
+class ch4_method(Enum):  # Methane solubility in brine_props
+    SW = 0      # Soreide-Whitson flash, as the SoreideWhitson default
+    DUAN = 1    # Duan & Mao form in McCain, Spivey & Lenn (Eqs 4.15-4.18); default before
+
 class hyd_method(Enum):  # Hydrate formation correlation
     MOTIEE = 0  # Motiee (1991)
     TOWLER = 1  # Towler & Mokhatab (2005)
@@ -145,6 +150,7 @@ class_dic = {
     "uusmethod": uus_method,
     "iftmethod": ift_method,
     "hbcharts": hb_charts,
+    "ch4method": ch4_method,
     "inhibitor": inhibitor,
 }
 

@@ -1160,7 +1160,7 @@ pyrestoolbox.simtools.make_bot_og
 
 .. code-block:: python
 
-    make_bot_og(pi, api, degf, sg_g, pmax, pb=0, rsb=0, pmin=25, nrows=20, wt=0, ch4_sat=0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN') -> dict
+    make_bot_og(pi, api, degf, sg_g, pmax, pb=0, rsb=0, pmin=25, nrows=20, wt=0, ch4_sat=0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN', ch4method='SW') -> dict
 
 Creates data required for Oil-Gas-Water black oil tables (PVDO, PVDG, optionally PVTO).
 
@@ -1208,6 +1208,9 @@ Creates data required for Oil-Gas-Water black oil tables (PVDO, PVDG, optionally
    * - ch4_sat
      - float
      - Degree of methane saturation (0-1) in brine. Default 0
+   * - ch4method
+     - str
+     - Methane solubility in the brine, 'SW' (Soreide-Whitson, default) or 'DUAN'. See ``brine.brine_props``
    * - export
      - bool
      - If True, exports PVDG.INC, PVDO.INC (and PVTO.INC if pvto=True) plus bot.xlsx. Default False
@@ -1280,7 +1283,7 @@ pyrestoolbox.simtools.make_pvtw_table
 
 .. code-block:: python
 
-    make_pvtw_table(pi, degf, wt=0, ch4_sat=0, pmin=500, pmax=10000, nrows=20, export=False, metric=False) -> dict
+    make_pvtw_table(pi, degf, wt=0, ch4_sat=0, pmin=500, pmax=10000, nrows=20, export=False, metric=False, ch4method='SW') -> dict
 
 Generates a PVTW (water PVT) table over a pressure range using brine_props (Spivey correlation), with optional ECLIPSE PVTW keyword export.
 
@@ -1307,6 +1310,9 @@ Generates a PVTW (water PVT) table over a pressure range using brine_props (Spiv
    * - ch4_sat
      - float
      - Degree of methane saturation (0-1). Default 0
+   * - ch4method
+     - str
+     - Methane solubility in the brine, 'SW' (Soreide-Whitson, default) or 'DUAN'. See ``brine.brine_props``
    * - pmin
      - float
      - Minimum pressure for table (psia, or barsa if metric=True). Default 500

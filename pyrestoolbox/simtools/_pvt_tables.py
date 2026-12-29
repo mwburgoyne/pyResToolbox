@@ -72,6 +72,7 @@ def make_bot_og(
     vis_frac: float = 1.0,
     metric: bool = False,
     uusmethod: str = 'STAN',
+    ch4method: str = 'SW',
 ) -> dict:
     """
     Creates data required for Oil-Gas-Water black oil tables
@@ -109,6 +110,7 @@ def make_bot_og(
     metric: If True, inputs/outputs use Eclipse METRIC units (barsa, degC, sm3/sm3, kg/m3).
             If False (default), inputs/outputs use FIELD units (psia, degF, scf/stb, lb/cuft).
     uusmethod: Oil viscosity above Pb, 'STAN' (Standing 1981, default) or 'PF' (Petrosky & Farshad 1995)
+    ch4method: Methane solubility in brine, 'SW' (Soreide-Whitson, default) or 'DUAN', as brine.brine_props
     """
     # --- Metric input conversion ---
     if metric:
@@ -174,7 +176,7 @@ def make_bot_og(
         pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
         api, degf, pvto, wt, ch4_sat,
         zmethod, rsmethod, cmethod, denomethod, bomethod, pbmethod,
-        vis_frac=vis_frac, uusmethod=uusmethod,
+        vis_frac=vis_frac, uusmethod=uusmethod, ch4method=ch4method,
     )
 
     # Step 4: Assemble results and optionally export
@@ -182,7 +184,7 @@ def make_bot_og(
         pressures, rss, bos, denos, uos, co, gz, gfvf, cg, visg, bws, visws,
         usat_p, usat_bo, usat_uo, sg_o, sg_g, pi, degf, wt, ch4_sat,
         pb_i, rsb_i, rsb_frac, pvto, export, zmethod, cmethod,
-        vis_frac=vis_frac,
+        vis_frac=vis_frac, ch4method=ch4method,
     )
 
     # --- Metric output conversion ---
@@ -236,6 +238,7 @@ def make_pvtw_table(
     nrows: int = 20,
     export: bool = False,
     metric: bool = False,
+    ch4method: str = 'SW',
 ) -> dict:
     """ Generates a PVTW (water PVT) table over a pressure range using brine_props (Spivey correlation).
 
@@ -249,6 +252,7 @@ def make_pvtw_table(
         export: If True, writes PVTW.INC (ECLIPSE keyword) and pvtw_table.xlsx
         metric: If True, inputs/outputs use Eclipse METRIC units (barsa, degC, sm3/sm3, 1/bar).
                 If False (default), inputs/outputs use FIELD units (psia, degF, scf/stb, 1/psi).
+        ch4method: Methane solubility in brine, 'SW' (Soreide-Whitson, default) or 'DUAN', as brine.brine_props
 
         Returns dict with keys:
             table: pandas DataFrame with columns Pressure, Bw, Density, Viscosity, Cw, Rsw
@@ -276,7 +280,7 @@ def make_pvtw_table(
 
     bws, dens, visws, cws_usat, cws_sat, rsws = [], [], [], [], [], []
     for p in pressures:
-        bw, lden, visw, cw, rsw = brine.brine_props(p=p, degf=degf, wt=wt, ch4_sat=ch4_sat)
+        bw, lden, visw, cw, rsw = brine.brine_props(p=p, degf=degf, wt=wt, ch4_sat=ch4_sat, ch4method=ch4method)
         bws.append(bw)
         dens.append(lden)
         visws.append(visw)
@@ -295,7 +299,7 @@ def make_pvtw_table(
 
     # Reference properties at pi
     bw_ref, den_ref, visw_ref, cw_ref, rsw_ref = brine.brine_props(
-        p=pi, degf=degf, wt=wt, ch4_sat=ch4_sat
+        p=pi, degf=degf, wt=wt, ch4_sat=ch4_sat, ch4method=ch4method
     )
 
     # --- Metric output conversion (done once; export reuses the converted frame) ---
