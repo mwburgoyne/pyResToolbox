@@ -2,9 +2,17 @@
 //! Direct port of the nodal.py simplified PVT helpers (_sutton_tc_pc,
 //! _z_factor and friends).
 
-/// Petrosky & Farshad (1995) undersaturated viscosity data limit, uob (cP);
-/// Standing (1981) above it. Mirrors Python oil._constants._PF_UOB_MAX.
-const PF_UOB_MAX: f64 = 3.546;
+/// Rise of oil viscosity with pressure above Pb (cP/psi) at bubble-point viscosity uob
+/// (cP): Standing (1981), or with pf Petrosky & Farshad (1995) up to the 3.546 cP limit
+/// of its data. Port of oil/_correlations.py undersat_visc_slope.
+fn undersat_visc_slope(uob: f64, pf: bool) -> f64 {
+    if pf && uob <= 3.546 {
+        let x = log10_safe(uob);
+        let e = -1.0146 + 1.3322 * x - 0.4876 * x.powi(2) - 1.15036 * x.powi(3);
+        return 0.0013449 * 10.0_f64.powf(e);
+    }
+    0.001 * (0.024 * uob.powf(1.6) + 0.038 * uob.powf(0.56))
+}
 
 /// rho(p)/rho(pb) = exp(cofb (p - pb)) above Pb, else 1 (McCain Eq 3.20),
 /// matching oil_deno above Pb. pb or rsb of zero carry no bubble point.
@@ -177,7 +185,7 @@ fn velarde_saturation_pressure(sgsp: f64, api: f64, temp_f: f64, pb: f64, rsb: f
 #[allow(clippy::too_many_arguments)]
 pub fn oil_in_stream(
     p: f64, temp_f: f64, gor: f64, api: f64, sgsp: f64, pb: f64, rsb: f64,
-    rsb_scale: f64, vis_frac: f64, rsb_frac: f64,
+    rsb_scale: f64, vis_frac: f64, rsb_frac: f64, pf: bool,
 ) -> (f64, f64, f64) {
     let (mut pb, mut rsb) = (pb, rsb);
     let mut rs = velarde_rs(sgsp, api, temp_f, pb, rsb / rsb_scale, p) * rsb_scale;
@@ -189,7 +197,7 @@ pub fn oil_in_stream(
     let osg = 141.5 / (api + 131.5);
     let rho = oil_density_mccain(rs, sgsp, osg, p.min(pb), temp_f)
         * undersaturated_compression(api, sgsp, pb, p, rsb, temp_f);
-    let vis = oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac);
+    let vis = oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac, pf);
     (rs, rho, vis)
 }
 
@@ -228,7 +236,7 @@ pub fn oil_density_mccain(rs: f64, sgsp: f64, sgsto: f64, press_psia: f64, temp_
 /// Oil viscosity (Beggs-Robinson + undersaturated correction) (cP).
 pub fn oil_viscosity_full(
     sgsp: f64, api: f64, temp_f: f64, rsb: f64, pb: f64,
-    press_psia: f64, vis_frac: f64, rsb_frac: f64,
+    press_psia: f64, vis_frac: f64, rsb_frac: f64, pf: bool,
 ) -> f64 {
     let rs = velarde_rs(sgsp, api, temp_f, pb, rsb / rsb_frac, press_psia) * rsb_frac;
     let c = 10.0_f64.powf(3.0324 - 0.02023 * api) * temp_f.powf(-1.163);
@@ -241,16 +249,7 @@ pub fn oil_viscosity_full(
         let ab = 10.715 * (rsb + 100.0).powf(-0.515);
         let bb = 5.44 * (rsb + 150.0).powf(-0.338);
         let mu_orb = ab * mu_od.powf(bb);
-        mu_or = if mu_orb > PF_UOB_MAX {
-            // Standing (1981) beyond Petrosky-Farshad's data (mirrors Python)
-            mu_orb + 0.001 * (press_psia - pb)
-                * (0.024 * mu_orb.powf(1.6) + 0.038 * mu_orb.powf(0.56))
-        } else {
-            let log_mu = log10_safe(mu_orb);
-            let aa = -1.0146 + 1.3322 * log_mu - 0.4876 * log_mu.powi(2)
-                - 1.15036 * log_mu.powi(3);
-            mu_orb + 0.0013449 * (press_psia - pb) * 10.0_f64.powf(aa)
-        };
+        mu_or = mu_orb + (press_psia - pb) * undersat_visc_slope(mu_orb, pf);
     }
 
     mu_or.max(0.001) * vis_frac

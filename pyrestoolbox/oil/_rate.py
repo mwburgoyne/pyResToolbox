@@ -109,7 +109,8 @@ def oil_rate_radial(
         degf_f = degc_to_degf(degf) if metric else degf
         p_rep = float(np.asarray(pr).ravel()[0])
         rs_rep = oil_pvt._rs_field(p_rep, degf_f)
-        uo = oil_viso(p=p_rep, api=oil_pvt.api, degf=degf_f, pb=oil_pvt.pb, rs=rs_rep) * oil_pvt.vis_frac
+        uo = oil_viso(p=p_rep, api=oil_pvt.api, degf=degf_f, pb=oil_pvt.pb, rs=rs_rep,
+                      uusmethod=oil_pvt.uusmethod) * oil_pvt.vis_frac
         bo = oil_bo(p=p_rep, pb=oil_pvt.pb, degf=degf_f, rs=rs_rep, rsb=oil_pvt.rsb,
                     sg_o=oil_pvt.sg_o, sg_g=oil_pvt.sg_g, sg_sp=oil_pvt.sg_sp,
                     bomethod=oil_pvt.bomethod)
@@ -185,7 +186,8 @@ def oil_rate_linear(
         degf_f = degc_to_degf(degf) if metric else degf
         p_rep = float(np.asarray(pr).ravel()[0])
         rs_rep = oil_pvt._rs_field(p_rep, degf_f)
-        uo = oil_viso(p=p_rep, api=oil_pvt.api, degf=degf_f, pb=oil_pvt.pb, rs=rs_rep) * oil_pvt.vis_frac
+        uo = oil_viso(p=p_rep, api=oil_pvt.api, degf=degf_f, pb=oil_pvt.pb, rs=rs_rep,
+                      uusmethod=oil_pvt.uusmethod) * oil_pvt.vis_frac
         bo = oil_bo(p=p_rep, pb=oil_pvt.pb, degf=degf_f, rs=rs_rep, rsb=oil_pvt.rsb,
                     sg_o=oil_pvt.sg_o, sg_g=oil_pvt.sg_g, sg_sp=oil_pvt.sg_sp,
                     bomethod=oil_pvt.bomethod)

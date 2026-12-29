@@ -1197,19 +1197,19 @@ def test_operating_point_converges_across_vlp_step():
     res = nodal.operating_point(thp=150, completion=c, reservoir=r, vlpmethod='BB',
                                 well_type='oil', gor=600, wc=0.3, pb=2800, rsb=600, api=32)
     assert res['converged']
-    assert abs(res['rate'] - 1389.95) < 0.02
+    assert abs(res['rate'] - 1389.39) < 0.02
 
 
 def test_hb_chart_fits_held_at_chart_limits():
     """The Hagedorn-Brown CNL fit fell past N_L 0.4 where the chart is flat; holding the
     chart inputs at their limits moves this 15 API case from 3118.5 to 3175.2 psia
     (3174.2 with Churchill transition friction; 3218.5 with the holdup charts refitted to
-    the 1965 paper, December 2026)."""
+    the 1965 paper, 3216.5 with the density-difference gas-oil IFT, December 2026)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.992, length=8000, tht=100, bht=200)
     bhp = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=1000,
                      gor=100, wc=0, pb=3000, rsb=100, api=15)
-    assert abs(bhp - 3218.46) < 0.5
+    assert abs(bhp - 3216.46) < 0.5
 
 
 # Hagedorn and Brown (1965) chart readings (Figs 12, 13, 9), from a digitisation of the
@@ -1240,7 +1240,7 @@ def test_hb_chart_fits_match_paper():
 def test_hb_chart_fits_smooth_beyond_chart_ends():
     """No clamps or joins: each chart function rises everywhere and levels off by itself,
     CNL between 0.00172 and 0.0120, H_L/psi from 0 to 1, and psi from exactly 1 at X2 = 0
-    to at most 1.915. Far-out arguments do not overflow."""
+    to at most 1.866. Far-out arguments do not overflow."""
     import numpy as np
     from pyrestoolbox.nodal import nodal as nd
     cnl = [nd._hb_cnl_log(x) for x in np.linspace(-6.0, 9.0, 3000)]
@@ -1252,7 +1252,7 @@ def test_hb_chart_fits_smooth_beyond_chart_ends():
     yl = [nd._hb_yl_psi(x) for x in np.linspace(-4.0, 8.0, 2000)]
     assert np.all(np.diff(yl) >= -1e-15) and 0.0 <= yl[0] < 1e-4 and 0.9999 < yl[-1] <= 1.0
     psi = [nd._hb_psi(x) for x in np.linspace(0.0, 2.0, 4001)]
-    assert np.all(np.diff(psi) >= 0) and abs(psi[0] - 1.0) < 1e-15 and psi[-1] < 1.916
+    assert np.all(np.diff(psi) >= 0) and abs(psi[0] - 1.0) < 1e-15 and psi[-1] < 1.866
 
 
 def _hb_state(v_sg, v_sl, diam_ft=0.2, rho_l=55.0, rho_g=5.0, mu_l=2.0):
@@ -1262,7 +1262,7 @@ def _hb_state(v_sg, v_sl, diam_ft=0.2, rho_l=55.0, rho_g=5.0, mu_l=2.0):
             'injection': False, 'theta': math.pi / 2, 'diam_ft': diam_ft, 'mu_l': mu_l,
             'mu_g': 0.015, 'ql_loc': 1.0, 'p_avg': 1500.0,
             'lambda_l': v_sl / (v_sg + v_sl), 'mflow_l': rho_l * v_sl * area,
-            'mflow_g': rho_g * v_sg * area, 'rough': 0.0006, 'tid': diam_ft * 12.0}
+            'mflow_g': rho_g * v_sg * area, 'rough': 0.0006, 'tid': diam_ft * 12.0, 'options': 0}
 
 
 def test_hb_bubble_blend_is_continuous():
@@ -1394,7 +1394,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     """A 25 MMscf/d gas well in 1.995 in tubing at THP 50 psia: the gradient changes
     fastest just below the wellhead, so the first steps are short (never below the
     0.1 ft floor) and the BHP lands within 0.1% of a march converged at 1e-6 relative
-    tolerance (4993.17 psia; 5029.08 before the December 2026 holdup refit). The former fixed 100-step march gave 4735.7 psia.
+    tolerance (4941.57 psia; 4993.17 with iftmethod='AM'). The former fixed 100-step march gave 4735.7 psia.
     THP 50 psia is below the critical exit pressure at this rate (Ek > 1 in the top
     feet), so fbhp warns; the value is unchanged by the warning."""
     import numpy as np
@@ -1406,7 +1406,7 @@ def test_fbhp_adaptive_step_near_wellhead():
     h = np.diff(np.r_[0.0, r['step_md']])
     assert h.min() >= 0.1 - 1e-9 and h.max() <= 500.0 + 1e-9
     assert h[0] < 10.0 and abs(h.sum() - 10000) < 1e-6
-    assert abs(r['bhp'] - 4993.17) / 4993.17 < 1e-3
+    assert abs(r['bhp'] - 4941.57) / 4941.57 < 1e-3
 
 
 def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
@@ -1417,7 +1417,7 @@ def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
     kw = dict(vlpmethod='HB', well_type='oil', api=35, gsg=0.75, sgsp=0.75, gor=570, wc=0.5,
               pb=1856, rsb=405)
     low, mid, high = (fbhp(100, c, qt_stbpd=q, **kw) for q in (263.35937, 263.70947579, 264.05954))
-    assert abs(mid - 1188.662) < 0.05
+    assert abs(mid - 1188.845) < 0.05
     assert abs(mid - (low + high) / 2) < 0.05
 
 
@@ -1624,7 +1624,7 @@ def test_injector_critical_flow_raises():
     """The march used to run through Ek > 1 on the 0.1 floor and return BHPs from the
     choke pressure down to 1 psia (38.35 psia at 6048.5 STB/d). It now raises; rates
     below the choke are unchanged."""
-    assert abs(_bb_down_injector(6000) - 96.832387) < 1e-5
+    assert abs(_bb_down_injector(6000) - 97.270772) < 1e-5
     for qt in (6048.5, 9000):
         with pytest.raises(RuntimeError, match='critical'):
             _bb_down_injector(qt)
@@ -1654,7 +1654,7 @@ def test_producer_critical_flow_warns_once():
         b200 = fbhp(thp=200, completion=comp, qg_mscfd=10000, **kw)
     crit = [x for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1
-    assert abs(b50 - 1897.0547) < 1e-3 and abs(b200 - 1904.4774) < 1e-3
+    assert abs(b50 - 1877.0424) < 1e-3 and abs(b200 - 1884.3923) < 1e-3
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)
@@ -1824,3 +1824,111 @@ def test_injector_limited_by_critical_flow_in_the_tubing():
     with pytest.warns(RuntimeWarning, match='critical flow'):
         res = well(20)
     assert res['rate'] == 0 and res['converged'] is False
+
+
+# ---------------------------------------------------------------------------
+# Method options: iftmethod, hbcharts, uusmethod (docs/correlation_fits.rst)
+# ---------------------------------------------------------------------------
+
+_OPTION_WELLS = [
+    dict(well_type='oil', thp=200, qt_stbpd=1500, gor=700, wc=0.3, pb=2500, rsb=500, api=33),
+    dict(well_type='gas', thp=600, qg_mscfd=4000, cgr=60, qw_bwpd=20, pr=5000, api=50),
+]
+
+
+@pytest.mark.parametrize('vlp', ['HB', 'WG', 'GRAY', 'BB'])
+@pytest.mark.parametrize('well', _OPTION_WELLS, ids=['oil', 'gas'])
+def test_method_options_reach_the_march(vlp, well):
+    """Each option moves the BHP where its relationship is used and nowhere else."""
+    c = Completion(tid=2.441, length=9000, tht=90, bht=220)
+    base = fbhp(completion=c, vlpmethod=vlp, **well)
+    assert fbhp(completion=c, vlpmethod=vlp, iftmethod='DENS', hbcharts='CURVES',
+                uusmethod='STAN', **well) == base
+    assert abs(fbhp(completion=c, vlpmethod=vlp, iftmethod='AM', **well) - base) > 1e-3
+    assert (fbhp(completion=c, vlpmethod=vlp, hbcharts='POLY', **well) != base) == (vlp == 'HB')
+
+
+def test_uusmethod_comes_from_the_oil_pvt_unless_given():
+    from pyrestoolbox import oil
+    c = Completion(tid=2.441, length=9000, tht=90, bht=220)
+    kw = dict(thp=1500, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=3000, gor=400, wc=0)
+    pvt = {m: oil.OilPVT(api=33, sg_sp=0.75, pb=1800, rsb=400, uusmethod=m) for m in ('STAN', 'PF')}
+    stan, pf = (fbhp(oil_pvt=pvt[m], **kw) for m in ('STAN', 'PF'))
+    assert pf > stan + 0.1
+    assert fbhp(oil_pvt=pvt['PF'], uusmethod='STAN', **kw) == stan
+    assert fbhp(oil_pvt=pvt['STAN'], uusmethod='PF', **kw) == pf
+
+
+def test_method_options_rust_equals_python():
+    """All eight combinations of the options, oil and gas."""
+    from pyrestoolbox.nodal import nodal as nd
+    from pyrestoolbox._accelerator import RUST_AVAILABLE
+    if not RUST_AVAILABLE:
+        pytest.skip('no Rust extension')
+    oil = dict(thp=1500., api=33., gsg=.75, tid=2.441, rough=.0006, length=7000., tht=90., bht=220.,
+               wsg=1.05, qt_stbpd=2500., gor=600., wc=.3, pb=2600., rsb=500., sgsp=.75, rsb_scale=1.,
+               injection=False, theta=1.5, vis_frac=1., rsb_frac=1.)
+    gas = dict(thp=800., api=50., gsg=.7, tid=2.441, rough=.0006, length=7000., tht=90., bht=220.,
+               wsg=1.05, qg_mmscfd=4., cgr=60., qw_bwpd=30., oil_vis=1., pr=5000.,
+               injection=False, theta=1.5)
+    for options in range(8):
+        for fn, kw in ((nd._hb_fbhp_oil, oil), (nd._hb_fbhp_gas, gas)):
+            rust, py = fn(options=options, **kw)[0], fn._python_fn(options=options, **kw)[0]
+            assert abs(rust / py - 1) < 1e-12, options
+
+
+@pytest.mark.parametrize('kw', [dict(iftmethod='X'), dict(hbcharts='X'), dict(uusmethod='X')])
+def test_method_options_refuse_unknown_names(kw):
+    c = Completion(tid=2.441, length=9000, tht=90, bht=220)
+    with pytest.raises(ValueError):
+        fbhp(completion=c, vlpmethod='HB', **_OPTION_WELLS[0], **kw)
+
+
+def test_earlier_methods_keep_their_released_values():
+    """The options are the formulas of 3.10.3: values computed with that version's code."""
+    from pyrestoolbox.nodal import nodal as nd
+    from pyrestoolbox import oil
+    for (api, t, rs), ref in {
+            (35, 150, 100): 18.021295886907318,
+            (35, 150, 280): 11.303216635773342,
+            (35, 150, 281): 9.968309811239928,
+            (45, 80, 900): 2.730623556032759}.items():
+        assert abs(nd._gas_oil_ift_am(api, t, rs) - ref) < 1e-10
+    for state, ref in {
+            (5.0, 20.0, 40.0, 0.01, 1500.0): 0.28703231465614265,
+            (0.2, 60.0, 30.0, 0.003, 800.0): 0.026368711032214737,
+            (1.0, 300.0, 30.0, 1.0, 3000.0): 0.3264659591584645}.items():
+        assert abs(nd._hb_chart_holdup(*state, options=nd._OPT_HB_POLY) - ref) < 1e-12
+    for (p, api, t, pb, rs), ref in {
+            (5000, 35, 200, 2500, 500): 0.7136874940450444,
+            (9000, 55, 280, 3500, 4000): 0.25222191614992406,
+            (3000, 20, 120, 500, 60): 30.14358983504792}.items():
+        assert abs(oil.oil_viso(p=p, api=api, degf=t, pb=pb, rs=rs, uusmethod='PF') - ref) < 1e-10
+
+
+def test_density_difference_ift_against_measured_methane_pentane():
+    """Satherley et al. (2017): liquid and gas density (g/cc) and tension (mN/m), scaled from
+    pure pentane (0.6055 g/cc, 13.85 mN/m)."""
+    from pyrestoolbox.nodal import nodal as nd
+    data = [(0.5944, 0.0167, 12.0), (0.5810, 0.0272, 10.13), (0.5588, 0.0400, 7.61),
+            (0.5331, 0.0593, 5.37), (0.5018, 0.0862, 3.26), (0.4663, 0.1160, 1.68),
+            (0.4315, 0.1514, 0.761)]
+    for rho_l, rho_g, sigma in data:
+        assert abs(13.85 * ((rho_l - rho_g) / 0.6055) ** nd._IFT_DENS_EXP - sigma) < 0.45
+
+
+def test_gas_oil_ift_falls_smoothly_to_its_floor():
+    """The dead-oil tension at no gas, falling with pressure and never rising from the floor,
+    also where Standing's Rs passes the range of the density correlation."""
+    import numpy as np
+    from pyrestoolbox.nodal import nodal as nd
+    for api, t, sg in ((30, 200, 0.7), (45, 70, 0.56), (65, 70, 0.56), (75, 150, 1.0)):
+        tc, pc = nd._sutton_tc_pc(sg)
+        sigma = []
+        for p in np.r_[14.7, np.arange(100, 15001, 100)]:
+            z = nd._z_factor(sg, t, p, tc=tc, pc=pc)
+            rho_g = nd._MW_AIR * sg * p / (z * nd._R_GAS * (t + 459.67))
+            sigma.append(nd._condensate_ift(api, 141.5 / (api + 131.5), sg, t, p,
+                                            nd._standing_rs(sg, p, t, api), rho_g, 0))
+        assert np.all(np.isfinite(sigma)) and np.all(np.diff(sigma) <= 1e-9) and sigma[-1] == 1.0
+        assert abs(sigma[0] / nd._dead_oil_ift(api, t) - 1) < 0.02

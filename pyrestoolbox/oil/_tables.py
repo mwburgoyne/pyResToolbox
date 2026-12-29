@@ -62,7 +62,7 @@ def _resolve_pb_rsb(pb, rsb, degf, api, sg_sp, sg_g, pvto, pmax,
 def _build_bot_tables(pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
                       api, degf, pvto, wt, ch4_sat,
                       zmethod, rsmethod, cmethod, denomethod, bomethod, pbmethod,
-                      vis_frac=1.0):
+                      vis_frac=1.0, uusmethod='STAN'):
     """Compute all PVT properties over the pressure array.
 
     Returns (rss, bos, denos, uos, co, gz, gfvf, cg, visg, bws, visws,
@@ -103,7 +103,8 @@ def _build_bot_tables(pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
                 sg_g=sg_g, sg_sp=sg_sp, pb=pb, sg_o=sg_o, api=api,
             )
         )
-        uos.append(oil_viso(p=p, api=api, degf=degf, pb=pb, rs=rss[-1]) * vis_frac)
+        uos.append(oil_viso(p=p, api=api, degf=degf, pb=pb, rs=rss[-1],
+                            uusmethod=uusmethod) * vis_frac)
         co.append(
             oil_co(
                 p=p, api=api, sg_sp=sg_sp, sg_g=sg_g, degf=degf,
@@ -153,7 +154,8 @@ def _build_bot_tables(pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
                     for pusat in p_stem
                 ]
                 uo_stem = [
-                    oil_viso(p=pusat, api=api, degf=degf, pb=p, rs=rss[i]) * vis_frac
+                    oil_viso(p=pusat, api=api, degf=degf, pb=p, rs=rss[i],
+                             uusmethod=uusmethod) * vis_frac
                     for pusat in p_stem
                 ]
             except (ValueError, IndexError, ZeroDivisionError):

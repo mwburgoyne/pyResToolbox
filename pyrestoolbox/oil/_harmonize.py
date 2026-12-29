@@ -26,6 +26,7 @@ def oil_harmonize(
     rsmethod: rs_method = rs_method.VELAR,
     pbmethod: pb_method = pb_method.VALMC,
     metric: bool = False,
+    uusmethod: str = 'STAN',
 ) -> Tuple:
     """Resolves consistent Pb, Rsb, rsb_frac, and vis_frac from user inputs.
 
@@ -53,6 +54,7 @@ def oil_harmonize(
     rsmethod: Shape of Rs(p) below Pb. Default VELAR
     pbmethod: Pb-Rsb relation, used in both directions. Default VALMC
     metric: If True, input/output in Eclipse METRIC units (barsa, degC, sm3/sm3). Defaults to False (FIELD)
+    uusmethod: Oil viscosity above Pb, for vis_frac at p_uo > pb: 'STAN' (default) or 'PF'
 
     Returns tuple of (pb, rsb, rsb_frac, vis_frac) where:
       - pb: Bubble point pressure (psia | barsa)
@@ -108,7 +110,7 @@ def oil_harmonize(
             api=api, degf=degf, sg_sp=sg_sp, p=p_uo,
             pb=pb, rsb=rsb / rsb_frac, rsmethod=rsmethod, pbmethod=pbmethod,
         ) * rsb_frac
-        uo_corr = oil_viso(p=p_uo, api=api, degf=degf, pb=pb, rs=rs_at_p)
+        uo_corr = oil_viso(p=p_uo, api=api, degf=degf, pb=pb, rs=rs_at_p, uusmethod=uusmethod)
         vis_frac = uo_target / uo_corr
 
     if metric:

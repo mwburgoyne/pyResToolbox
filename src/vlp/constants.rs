@@ -65,12 +65,27 @@ pub const YL_M2: f64 = 2.6813;
 pub const YL_W3: f64 = 1.0 - YL_W1 - YL_W2;
 pub const YL_K3: f64 = 5.4169;
 pub const YL_M3: f64 = 1.9159;
-pub const PSI_A1: f64 = 0.5942768236;
-pub const PSI_B1: f64 = 29.49586559;
-pub const PSI_C1: f64 = 132.2528994;
-pub const PSI_A2: f64 = 0.3257195029;
-pub const PSI_B2: f64 = 4.178369341;
-pub const PSI_C2: f64 = 29.27069552;
+pub const PSI_A1: f64 = 0.4547;
+pub const PSI_B1: f64 = 17.857;
+pub const PSI_C1: f64 = 119.53;
+pub const PSI_A2: f64 = 0.1316;
+pub const PSI_B2: f64 = 5952.756;
+pub const PSI_C2: f64 = 321.72;
+pub const PSI_A3: f64 = 0.2793;
+pub const PSI_B3: f64 = 7.51;
+pub const PSI_C3: f64 = 43.55;
+// hbcharts='POLY': quartic fits of 3.10.3 and earlier, held at their chart limits
+pub const HBP_CNL: [f64; 5] = [-2.69851, 0.1584095, -0.5509976, 0.5478492, -0.1219458];
+pub const HBP_YL: [f64; 5] = [-0.10306578, 0.617774, -0.632946, 0.29598, -0.0401];
+pub const HBP_PSI: [f64; 5] = [0.9116257, -4.821756, 1232.25, -22253.58, 116174.3];
+pub const HBP_NL: (f64, f64) = (0.002, 0.4);
+pub const HBP_LF1_MAX: f64 = 3.6722855;
+pub const HBP_F2: (f64, f64) = (0.012, 0.09);
+
+// Options of the marches, one bit each; 0 is every default (nodal.py _method_bits)
+pub const OPT_HB_POLY: u8 = 1;
+pub const OPT_IFT_AM: u8 = 2;
+pub const OPT_UUS_PF: u8 = 4;
 
 // f1 exponents
 pub const F1_VG_EXP: f64 = 0.575; // Gas velocity number exponent

@@ -413,7 +413,7 @@ pyrestoolbox.nodal.fbhp
 
 .. code-block:: python
 
-    fbhp(thp, completion, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, qg_mmscfd=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, pr=0, qt_stbpd=0, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, metric=False, return_profile=False, qg_mscfd=0, gravity_mult=1.0, friction_mult=1.0) -> float | dict
+    fbhp(thp, completion, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, qg_mmscfd=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, pr=0, qt_stbpd=0, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, metric=False, return_profile=False, qg_mscfd=0, gravity_mult=1.0, friction_mult=1.0, iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> float | dict
 
 Returns flowing bottom hole pressure (psia, or barsa if metric=True) using the specified VLP correlation. Supports both gas and oil wells. The Completion object can define vertical wells (legacy mode) or multi-segment deviated wells using WellSegment objects. The ``sin(theta)`` multiplier on hydrostatic gradient enables proper deviated and horizontal well support.
 
@@ -502,6 +502,15 @@ Returns flowing bottom hole pressure (psia, or barsa if metric=True) using the s
    * - friction_mult
      - float
      - Multiplier on the friction gradient of every march step, applied before the acceleration factor. Defaults to 1.0
+   * - iftmethod
+     - string or ift_method
+     - Gas-oil interfacial tension: 'DENS' (default), from the density difference of the phases, or 'AM', Abdul-Majeed and Abu Al-Soof (2000), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+   * - hbcharts
+     - string or hb_charts
+     - Fits to the Hagedorn-Brown holdup charts, used by 'HB' only: 'CURVES' (default) or 'POLY', the polynomials of 3.10.3 and earlier. Same reference
+   * - uusmethod
+     - string or uus_method
+     - Oil viscosity above the bubble point: 'STAN', Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. Same reference. Default None: that of ``oil_pvt`` when given, else 'STAN'
 
 .. list-table:: Returns
    :widths: 10 15 40
@@ -523,7 +532,7 @@ Gas well:
     >>> from pyrestoolbox import nodal
     >>> c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    962.6994996743709
+    965.3414462159694
 
 Oil well:
 
@@ -531,7 +540,7 @@ Oil well:
 
     >>> c = nodal.Completion(tid=2.441, length=8000, tht=100, bht=180)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65, pb=2500, rsb=500, sgsp=0.65, api=35)
-    1969.62281390318
+    1971.2200036957206
 
 Oil well using OilPVT object:
 
@@ -540,7 +549,7 @@ Oil well using OilPVT object:
     >>> from pyrestoolbox import oil
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', oil_pvt=opvt, qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65)
-    1970.6465564249459
+    1972.2422954725614
 
 Deviated well using WellSegment:
 
@@ -549,7 +558,7 @@ Deviated well using WellSegment:
     >>> segs = [nodal.WellSegment(md=5000, id=2.441, deviation=0), nodal.WellSegment(md=5000, id=2.441, deviation=45)]
     >>> c_dev = nodal.Completion(segments=segs, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c_dev, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    914.6587939005657
+    916.1351290364438
 
 .. note::
 
@@ -584,14 +593,14 @@ The profile also carries one entry per march step. Steps are error-controlled (B
     >>> p = nodal.fbhp(thp=200, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=2000,
     ...                gor=800, wc=0.3, pb=2500, rsb=500, api=35, return_profile=True)
     >>> round(p['bhp'], 1)
-    2174.1
+    2174.6
     >>> round(p['dp_gravity'].sum(), 1), round(p['dp_friction'].sum(), 1), round(p['dp_acceleration'].sum(), 2)
-    (1665.6, 306.7, 1.77)
+    (1666.1, 306.7, 1.77)
     >>> sorted(set(p['regime']))
     ['distributed', 'intermittent']
     >>> round(nodal.fbhp(thp=200, completion=c, vlpmethod='BB', well_type='oil', qt_stbpd=2000,
     ...                  gor=800, wc=0.3, pb=2500, rsb=500, api=35, friction_mult=1.2), 1)
-    2259.5
+    2259.9
 
 ``gravity_mult`` and ``friction_mult`` scale the elevation and friction gradients of every step; they are the handles for matching a VLP to measured pressures. They are also accepted by ``fthp``, ``outflow_curve`` and ``operating_point``.
 
@@ -601,7 +610,7 @@ pyrestoolbox.nodal.fthp
 
 .. code-block:: python
 
-    fthp(bhp, completion, vlpmethod='WG', well_type='gas', ..., thp_min=None, thp_max=None, tol=1e-3, gravity_mult=1.0, friction_mult=1.0) -> float
+    fthp(bhp, completion, vlpmethod='WG', well_type='gas', ..., thp_min=None, thp_max=None, tol=1e-3, gravity_mult=1.0, friction_mult=1.0, iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> float
 
 Inverse of ``fbhp``. Solves for the tubing head pressure that produces the target flowing bottom-hole pressure, for the given flow parameters and VLP correlation. Internally wraps ``bisect_solve`` around ``fbhp`` between ``thp_min`` and ``thp_max``. ``thp_min=None`` resolves to 14.7 psia (1.01325 barsa if metric=True); ``thp_max=None`` resolves to 20,000 psia (1378.95 barsa if metric=True). ``tol`` is the absolute THP tolerance in psia (barsa if metric=True).
 
@@ -626,7 +635,7 @@ pyrestoolbox.nodal.outflow_curve
 
 .. code-block:: python
 
-    outflow_curve(thp, completion, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, rates=None, n_points=20, max_rate=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, pr=0, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, metric=False, n_rates=None, gravity_mult=1.0, friction_mult=1.0) -> dict
+    outflow_curve(thp, completion, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, rates=None, n_points=20, max_rate=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, pr=0, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, metric=False, n_rates=None, gravity_mult=1.0, friction_mult=1.0, iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> dict
 
 Returns VLP outflow curve as a dictionary with keys ``'rate'`` (also aliased as ``'rates'``) and ``'bhp'``. ``n_rates`` is a deprecated alias for ``n_points`` (takes precedence if both are given). Evaluates ``fbhp()`` at each rate point, at the one water cut ``wc`` you give (outflow only; ``ipr_curve``'s ``water_ipr`` does not enter). Rates are Mscf/d for gas wells (sm3/d if metric=True), STB/d for oil wells (sm3/d if metric=True). BHP is in psia (barsa if metric=True).
 
@@ -664,6 +673,15 @@ Returns VLP outflow curve as a dictionary with keys ``'rate'`` (also aliased as 
    * - (other)
      -
      - Same parameters as ``fbhp()``
+   * - iftmethod
+     - string or ift_method
+     - Gas-oil interfacial tension: 'DENS' (default), from the density difference of the phases, or 'AM', Abdul-Majeed and Abu Al-Soof (2000), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+   * - hbcharts
+     - string or hb_charts
+     - Fits to the Hagedorn-Brown holdup charts, used by 'HB' only: 'CURVES' (default) or 'POLY', the polynomials of 3.10.3 and earlier. Same reference
+   * - uusmethod
+     - string or uus_method
+     - Oil viscosity above the bubble point: 'STAN', Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. Same reference. Default None: that of ``oil_pvt`` when given, else 'STAN'
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -791,7 +809,7 @@ pyrestoolbox.nodal.operating_point
 
 .. code-block:: python
 
-    operating_point(thp, completion, reservoir, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, bo=1.2, uo=1.0, n_points=25, metric=False, gravity_mult=1.0, friction_mult=1.0, water_ipr='wiggins') -> dict
+    operating_point(thp, completion, reservoir, vlpmethod='WG', well_type='gas', gas_pvt=None, oil_pvt=None, cgr=0, qw_bwpd=0, oil_vis=1.0, api=45, gor=0, wc=0, wsg=1.07, injection=False, gsg=0.65, pb=0, rsb=0, sgsp=0.65, bo=1.2, uo=1.0, n_points=25, metric=False, gravity_mult=1.0, friction_mult=1.0, water_ipr='wiggins', iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> dict
 
 Finds the operating point where VLP outflow curve intersects the IPR inflow curve via bisection.
 
@@ -832,6 +850,15 @@ Finds the operating point where VLP outflow curve intersects the IPR inflow curv
    * - (other)
      -
      - Same parameters as ``fbhp()`` and ``ipr_curve()``
+   * - iftmethod
+     - string or ift_method
+     - Gas-oil interfacial tension: 'DENS' (default), from the density difference of the phases, or 'AM', Abdul-Majeed and Abu Al-Soof (2000), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+   * - hbcharts
+     - string or hb_charts
+     - Fits to the Hagedorn-Brown holdup charts, used by 'HB' only: 'CURVES' (default) or 'POLY', the polynomials of 3.10.3 and earlier. Same reference
+   * - uusmethod
+     - string or uus_method
+     - Oil viscosity above the bubble point: 'STAN', Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. Same reference. Default None: that of ``oil_pvt`` when given, else 'STAN'
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -901,9 +928,9 @@ Oil well operating point:
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> result = nodal.operating_point(thp=200, completion=c, reservoir=r, vlpmethod='HB', well_type='oil', oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
     >>> round(result['rate'], 1)   # total liquid, STB/d (oil 1577.2 at 30.4% water cut)
-    2267.2
+    2294.6
     >>> round(result['bhp'], 1)
-    2058.8
+    2068.8
 
 Gas injector and water injector operating points:
 
@@ -960,7 +987,7 @@ If ``reservoir`` is given, a PI scale is also returned: the least-squares multip
    * - 'n_tests'
      - Number of tests
 
-Four tests on an oil well with gauge BHPs, Beggs-Brill. Uncalibrated, the method reads 56-93 psi high. Fitting both multipliers matches to 0.15 psi RMS, and leave-one-out stays close (0.29 psi). Fitting friction alone leaves 54 psi RMS, because these tests also carry an elevation error that friction cannot absorb over this rate range:
+Four tests on an oil well with gauge BHPs, Beggs-Brill. Uncalibrated, the method reads 56-93 psi high. Fitting both multipliers matches to 0.15 psi RMS, and leave-one-out stays close (0.31 psi). Fitting friction alone leaves 54 psi RMS, because these tests also carry an elevation error that friction cannot absorb over this rate range:
 
 .. code-block:: python
 
@@ -972,10 +999,10 @@ Four tests on an oil well with gauge BHPs, Beggs-Brill. Uncalibrated, the method
     >>> round(r['gravity_mult'], 3), round(r['friction_mult'], 3)
     (0.97, 1.183)
     >>> round(r['rms'], 2), round(r['loo_rms'], 2), round(r['correlation'], 2), r['identifiable']
-    (0.15, 0.29, -0.83, True)
+    (0.15, 0.31, -0.83, True)
     >>> r1 = nodal.vlp_calibrate(tests, c, vlpmethod='BB', well_type='oil', fit='friction', common=common)
     >>> round(r1['friction_mult'], 3), round(r1['rms'], 1), round(r1['loo_rms'], 1)
-    (0.559, 53.7, 57.6)
+    (0.566, 53.8, 57.8)
 
 
 pyrestoolbox.nodal.critical_gas_rate
@@ -1445,7 +1472,7 @@ pyResToolBox uses class objects to track calculation options through the functio
      - Multiphase flow correlation for VLP calculations. Defaults to 'WG'.
        Options are:
 
-       + 'HB': Hagedorn-Brown (1965), holdup charts from custom fits to the paper's figures, with Griffith bubble flow and liquid-only bubble friction per Orkiszewski (1967)
+       + 'HB': Hagedorn-Brown (1965), holdup charts from this library's fits to the paper's figures (``hbcharts``), with Griffith bubble flow and liquid-only bubble friction per Orkiszewski (1967)
        + 'WG': Woldesemayat-Ghajar (2007) drift-flux model
        + 'GRAY': Gray (1978) effective roughness
        + 'BB': Beggs & Brill (1973), with the 0.924 uphill holdup factor usually credited to Payne et al. (1979); injection uses Beggs & Brill's downhill inclination correction
@@ -1461,18 +1488,18 @@ Examples:
     >>> from pyrestoolbox import nodal
     >>> c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    962.6994996743709
+    965.3414462159694
 
 Comparing all four VLP methods for the same gas well:
 
 .. code-block:: python
 
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    962.6994996743709
+    965.3414462159694
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='WG', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    1118.4969726772263
+    1120.5652575284198
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='GRAY', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    1063.5031088327833
+    1075.776466424163
     >>> nodal.fbhp(thp=500, completion=c, vlpmethod='BB', well_type='gas', qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
     1224.752495937629
 

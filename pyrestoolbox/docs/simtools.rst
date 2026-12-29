@@ -865,7 +865,7 @@ pyrestoolbox.simtools.make_vfpinj
 
 .. code-block:: python
 
-    make_vfpinj(table_num, completion, flo_type='WAT', vlpmethod='WG', flo_rates=None, thp_values=None, gas_pvt=None, gsg=0.65, wsg=1.07, oil_pvt=None, pb=0, rsb=0, sgsp=0.65, api=35, datum_depth=0, export=False, filename='', metric=False) -> dict
+    make_vfpinj(table_num, completion, flo_type='WAT', vlpmethod='WG', flo_rates=None, thp_values=None, gas_pvt=None, gsg=0.65, wsg=1.07, oil_pvt=None, pb=0, rsb=0, sgsp=0.65, api=35, datum_depth=0, export=False, filename='', metric=False, iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> dict
 
 Generates an Eclipse VFPINJ keyword table for injection wells. Computes BHP as a function of flow rate and tubing head pressure using the nodal module VLP correlations.
 
@@ -930,6 +930,15 @@ Generates an Eclipse VFPINJ keyword table for injection wells. Computes BHP as a
    * - metric
      - bool
      - If True, inputs/outputs use Eclipse METRIC units (barsa, sm3/d, m). Eclipse keyword output uses 'METRIC' unit system. Default False
+   * - iftmethod
+     - string or ift_method
+     - Gas-oil interfacial tension: 'DENS' (default), from the density difference of the phases, or 'AM', Abdul-Majeed and Abu Al-Soof (2000), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+   * - hbcharts
+     - string or hb_charts
+     - Fits to the Hagedorn-Brown holdup charts, used by 'HB' only: 'CURVES' (default) or 'POLY', the polynomials of 3.10.3 and earlier. Same reference
+   * - uusmethod
+     - string or uus_method
+     - Oil viscosity above the bubble point: 'STAN', Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. Same reference. Default None: that of ``oil_pvt`` when given, else 'STAN'
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -983,7 +992,7 @@ pyrestoolbox.simtools.make_vfpprod
 
 .. code-block:: python
 
-    make_vfpprod(table_num, completion, well_type='gas', vlpmethod='WG', flo_rates=None, thp_values=None, wfr_values=None, gfr_values=None, alq_values=None, gas_pvt=None, gsg=0.65, oil_vis=1.0, api=45, pr=0, oil_pvt=None, pb=0, rsb=0, sgsp=0.65, wsg=1.07, datum_depth=0, export=False, filename='', metric=False) -> dict
+    make_vfpprod(table_num, completion, well_type='gas', vlpmethod='WG', flo_rates=None, thp_values=None, wfr_values=None, gfr_values=None, alq_values=None, gas_pvt=None, gsg=0.65, oil_vis=1.0, api=45, pr=0, oil_pvt=None, pb=0, rsb=0, sgsp=0.65, wsg=1.07, datum_depth=0, export=False, filename='', metric=False, iftmethod='DENS', hbcharts='CURVES', uusmethod=None) -> dict
 
 Generates an Eclipse VFPPROD keyword table for production wells. Computes BHP as a function of flow rate, tubing head pressure, water fraction, gas fraction, and artificial lift quantity using the nodal module VLP correlations.
 
@@ -1067,6 +1076,15 @@ For oil wells: FLO=OIL (stb/d, or sm3/d if metric), WFR=WCT (fraction 0-1), GFR=
    * - metric
      - bool
      - If True, inputs/outputs use Eclipse METRIC units (barsa, sm3/d, sm3/sm3, m). Eclipse keyword output uses 'METRIC' unit system. Default False
+   * - iftmethod
+     - string or ift_method
+     - Gas-oil interfacial tension: 'DENS' (default), from the density difference of the phases, or 'AM', Abdul-Majeed and Abu Al-Soof (2000), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+   * - hbcharts
+     - string or hb_charts
+     - Fits to the Hagedorn-Brown holdup charts, used by 'HB' only: 'CURVES' (default) or 'POLY', the polynomials of 3.10.3 and earlier. Same reference
+   * - uusmethod
+     - string or uus_method
+     - Oil viscosity above the bubble point: 'STAN', Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. Same reference. Default None: that of ``oil_pvt`` when given, else 'STAN'
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -1142,7 +1160,7 @@ pyrestoolbox.simtools.make_bot_og
 
 .. code-block:: python
 
-    make_bot_og(pi, api, degf, sg_g, pmax, pb=0, rsb=0, pmin=25, nrows=20, wt=0, ch4_sat=0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False) -> dict
+    make_bot_og(pi, api, degf, sg_g, pmax, pb=0, rsb=0, pmin=25, nrows=20, wt=0, ch4_sat=0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN') -> dict
 
 Creates data required for Oil-Gas-Water black oil tables (PVDO, PVDG, optionally PVTO).
 
@@ -1202,6 +1220,9 @@ Creates data required for Oil-Gas-Water black oil tables (PVDO, PVDG, optionally
    * - metric
      - bool
      - If True, inputs/outputs use Eclipse METRIC units (barsa, deg C, sm3/sm3, kg/m3, 1/bar). Eclipse keyword output uses METRIC format. Default False
+   * - uusmethod
+     - string or uus_method
+     - Viscosity above the bubble point: 'STAN' (default), Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40

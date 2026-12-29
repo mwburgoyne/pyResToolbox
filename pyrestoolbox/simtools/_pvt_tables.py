@@ -71,6 +71,7 @@ def make_bot_og(
     pvto: bool = False,
     vis_frac: float = 1.0,
     metric: bool = False,
+    uusmethod: str = 'STAN',
 ) -> dict:
     """
     Creates data required for Oil-Gas-Water black oil tables
@@ -107,6 +108,7 @@ def make_bot_og(
           - writes out PVTO include file
     metric: If True, inputs/outputs use Eclipse METRIC units (barsa, degC, sm3/sm3, kg/m3).
             If False (default), inputs/outputs use FIELD units (psia, degF, scf/stb, lb/cuft).
+    uusmethod: Oil viscosity above Pb, 'STAN' (Standing 1981, default) or 'PF' (Petrosky & Farshad 1995)
     """
     # --- Metric input conversion ---
     if metric:
@@ -172,7 +174,7 @@ def make_bot_og(
         pressures, pb, rsb, rsb_frac, rsb_max, sg_o, sg_g, sg_sp,
         api, degf, pvto, wt, ch4_sat,
         zmethod, rsmethod, cmethod, denomethod, bomethod, pbmethod,
-        vis_frac=vis_frac,
+        vis_frac=vis_frac, uusmethod=uusmethod,
     )
 
     # Step 4: Assemble results and optionally export

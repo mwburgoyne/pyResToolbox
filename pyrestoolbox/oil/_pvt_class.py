@@ -31,6 +31,8 @@ class OilPVT:
         rsmethod: Method for Rs calculation. Defaults to 'VELAR'
         pbmethod: Method for Pb calculation. Defaults to 'VALMC'
         bomethod: Method for Bo calculation. Defaults to 'MCAIN'
+        uusmethod: Oil viscosity above Pb, 'STAN' (Standing 1981, default) or 'PF' (Petrosky & Farshad 1995,
+            the default before 3.10.5). Rates and VLP calculations given this object use it too
         metric: If True, constructor inputs (pb, rsb) and method inputs/outputs use Eclipse METRIC units. Defaults to False (FIELD)
     """
     def __init__(self, api: float, sg_sp: float, pb: float, rsb: float = 0,
@@ -39,7 +41,7 @@ class OilPVT:
                  vis_frac: float = 1.0, rsb_frac: float = 1.0,
                  rsmethod: str = 'VELAR', pbmethod: str = 'VALMC',
                  bomethod: str = 'MCAIN',
-                 metric: bool = False):
+                 metric: bool = False, uusmethod: str = 'STAN'):
         self.api = api
         self.sg_sp = sg_sp
         self.metric = metric
@@ -48,7 +50,8 @@ class OilPVT:
             pb_h, rsb_h, rsb_frac_h, vis_frac_h = oil_harmonize(
                 pb=pb, rsb=rsb, degf=degf, api=api, sg_sp=sg_sp, sg_g=sg_g,
                 uo_target=uo_target, p_uo=p_uo,
-                rsmethod=rsmethod, pbmethod=pbmethod, metric=metric)
+                rsmethod=rsmethod, pbmethod=pbmethod, metric=metric,
+                uusmethod=uusmethod)
             pb, rsb = pb_h, rsb_h
             rsb_frac, vis_frac = rsb_frac_h, vis_frac_h
         elif rsb <= 0:
@@ -70,6 +73,7 @@ class OilPVT:
         self.rsmethod = validate_methods(["rsmethod"], [rsmethod])
         self.pbmethod = validate_methods(["pbmethod"], [pbmethod])
         self.bomethod = validate_methods(["bomethod"], [bomethod])
+        self.uusmethod = validate_methods(["uusmethod"], [uusmethod])
 
     @classmethod
     def from_harmonize(cls, degf: float, api: float, sg_sp: float = 0,
@@ -77,7 +81,7 @@ class OilPVT:
                        uo_target: float = 0, p_uo: float = 0,
                        rsmethod: str = 'VELAR', pbmethod: str = 'VALMC',
                        bomethod: str = 'MCAIN',
-                       metric: bool = False) -> 'OilPVT':
+                       metric: bool = False, uusmethod: str = 'STAN') -> 'OilPVT':
         """Deprecated: use OilPVT(degf=...) directly.
 
         Convenience constructor that calls oil_harmonize() internally.
@@ -85,7 +89,7 @@ class OilPVT:
         return cls(api=api, sg_sp=sg_sp, pb=pb, rsb=rsb, sg_g=sg_g, degf=degf,
                    uo_target=uo_target, p_uo=p_uo,
                    rsmethod=rsmethod, pbmethod=pbmethod, bomethod=bomethod,
-                   metric=metric)
+                   metric=metric, uusmethod=uusmethod)
 
     def _rs_field(self, p_field, degf_field):
         """Internal: compute Rs in oilfield units applying rsb_frac scaling."""
@@ -173,4 +177,5 @@ class OilPVT:
             rs_field = self._rs_field(p_field, degf_field)
         else:
             rs_field = rs * SM3_PER_SM3_TO_SCF_PER_STB if self.metric else rs
-        return oil_viso(p=p_field, api=self.api, degf=degf_field, pb=self.pb, rs=rs_field) * self.vis_frac
+        return oil_viso(p=p_field, api=self.api, degf=degf_field, pb=self.pb, rs=rs_field,
+                        uusmethod=self.uusmethod) * self.vis_frac

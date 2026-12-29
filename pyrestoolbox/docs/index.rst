@@ -67,9 +67,9 @@ Sensitivity sweep, tornado chart                      sensitivity.sweep, sensiti
 Module documentation
 ====================
 
-===================  ==========================================================================
+==================== ==========================================================================
 File                 Content
-===================  ==========================================================================
+==================== ==========================================================================
 gas.rst              Gas PVT (Z-factor, viscosity, Bg, Cg, density, pseudopressure),
                      caloric properties (H, Cp, Cv, JT), flow rates, deliverability
                      tests, pseudoskins, hydrates, GasPVT class
@@ -97,8 +97,10 @@ layer.rst            Lorenz heterogeneity and permeability layering
 library.rst          Component critical property database
 recommend.rst        Correlation method recommendation engine
 sensitivity.rst      Parameter sweeps and tornado analysis
+correlation_fits.rst Sources, fitted data and errors of this library's own fits,
+                     and the options that bring back earlier methods
 changelist.rst       Version history
-===================  ==========================================================================
+==================== ==========================================================================
 
 Example notebooks
 =================

@@ -202,7 +202,7 @@ def _export_vfp(export, filename, default_name, eclipse_str):
 
 
 def _sweep_vfpinj_bhp(completion, vlpm, flo_type, thp_values, flo_rates,
-                      gas_pvt, oil_pvt, gsg, wsg, sgsp, api, pb, rsb):
+                      gas_pvt, oil_pvt, gsg, wsg, sgsp, api, pb, rsb, methods):
     """BHP grid (NTHP x NFLO) in oilfield units, injection sense.
 
     Points the VLP march cannot solve are set to _VFP_FAIL_BHP_INJ, flagged in
@@ -219,21 +219,21 @@ def _sweep_vfpinj_bhp(completion, vlpm, flo_type, thp_values, flo_rates,
             try:
                 if flo_type == 'GAS':
                     bhp_val = nodal_fbhp(
-                        thp=thp, completion=completion,
+                        thp=thp, completion=completion, **methods,
                         vlpmethod=vlpm, well_type='gas',
                         gas_pvt=gas_pvt,
                         qg_mscfd=flo, cgr=0, qw_bwpd=0,
                         wsg=wsg, gsg=gsg, injection=True)
                 elif flo_type == 'WAT':
                     bhp_val = nodal_fbhp(
-                        thp=thp, completion=completion,
+                        thp=thp, completion=completion, **methods,
                         vlpmethod=vlpm, well_type='oil',
                         qt_stbpd=flo, gor=0, wc=1.0,
                         wsg=wsg, gsg=gsg, injection=True,
                         pb=0, rsb=0, sgsp=sgsp, api=api)
                 else:  # OIL
                     bhp_val = nodal_fbhp(
-                        thp=thp, completion=completion,
+                        thp=thp, completion=completion, **methods,
                         vlpmethod=vlpm, well_type='oil',
                         oil_pvt=oil_pvt,
                         # the injected oil brings its solution gas
@@ -250,7 +250,7 @@ def _sweep_vfpinj_bhp(completion, vlpm, flo_type, thp_values, flo_rates,
 
 def _sweep_vfpprod_bhp(completion, vlpm, well_type, thp_values, wfr_values,
                        gfr_values, alq_values, flo_rates, gas_pvt, oil_pvt,
-                       gsg, wsg, sgsp, api, oil_vis, pr, pb, rsb):
+                       gsg, wsg, sgsp, api, oil_vis, pr, pb, rsb, methods):
     """BHP grid (NTHP x NWFR x NGFR x NALQ x NFLO) in oilfield units.
 
     Same failure handling as the injection sweep, with the production sentinel
@@ -271,7 +271,7 @@ def _sweep_vfpprod_bhp(completion, vlpm, well_type, thp_values, wfr_values,
                         try:
                             if well_type == 'gas':
                                 bhp_val = nodal_fbhp(
-                                    thp=thp, completion=completion,
+                                    thp=thp, completion=completion, **methods,
                                     vlpmethod=vlpm, well_type='gas',
                                     gas_pvt=gas_pvt,
                                     qg_mscfd=flo,
@@ -282,7 +282,7 @@ def _sweep_vfpprod_bhp(completion, vlpm, well_type, thp_values, wfr_values,
                             else:
                                 wct = wfr
                                 bhp_val = nodal_fbhp(
-                                    thp=thp, completion=completion,
+                                    thp=thp, completion=completion, **methods,
                                     vlpmethod=vlpm, well_type='oil',
                                     oil_pvt=oil_pvt,
                                     qt_stbpd=flo / (1.0 - wct) if wct > 0 else flo,
@@ -317,6 +317,9 @@ def make_vfpinj(
     export: bool = False,
     filename: str = '',
     metric: bool = False,
+    iftmethod: str = 'DENS',
+    hbcharts: str = 'CURVES',
+    uusmethod: str = None,
 ) -> dict:
     """ Generates an Eclipse VFPINJ keyword table for injection wells.
 
@@ -343,6 +346,7 @@ def make_vfpinj(
         filename: Custom output filename. Default: VFPINJ_{table_num}.VFP
         metric: If True, inputs/outputs use Eclipse METRIC units (barsa, sm3/d, m).
                 If False (default), inputs/outputs use FIELD units (psia, stb/d, Mscf/d, ft).
+        iftmethod, hbcharts, uusmethod: Method choices, as nodal.fbhp
 
         Returns: Dictionary with keys:
             table_num, datum_depth, flo_type, flo_rates, thp_values,
@@ -393,7 +397,8 @@ def make_vfpinj(
 
     bhp_array, n_failed, failed = _sweep_vfpinj_bhp(
         completion, vlpm, flo_type, thp_values, flo_rates,
-        gas_pvt, oil_pvt, gsg, wsg, sgsp, api, pb, rsb)
+        gas_pvt, oil_pvt, gsg, wsg, sgsp, api, pb, rsb,
+        dict(iftmethod=iftmethod, hbcharts=hbcharts, uusmethod=uusmethod))
 
     if n_failed > 0:
         warnings.warn(
@@ -603,6 +608,9 @@ def make_vfpprod(
     export: bool = False,
     filename: str = '',
     metric: bool = False,
+    iftmethod: str = 'DENS',
+    hbcharts: str = 'CURVES',
+    uusmethod: str = None,
 ) -> dict:
     """ Generates an Eclipse VFPPROD keyword table for production wells.
 
@@ -644,6 +652,7 @@ def make_vfpprod(
         filename: Custom output filename. Default: VFPPROD_{table_num}.VFP
         metric: If True, inputs/outputs use Eclipse METRIC units (barsa, sm3/d, m, sm3/sm3).
                 If False (default), inputs/outputs use FIELD units (psia, stb/d, Mscf/d, ft).
+        iftmethod, hbcharts, uusmethod: Method choices, as nodal.fbhp
 
         Returns: Dictionary with keys:
             table_num, datum_depth, well_type, flo_type, wfr_type, gfr_type,
@@ -677,7 +686,8 @@ def make_vfpprod(
 
     bhp_array, n_failed, failed = _sweep_vfpprod_bhp(
         completion, vlpm, well_type, ax.thp, ax.wfr, ax.gfr, ax.alq, ax.flo,
-        gas_pvt, oil_pvt, gsg, wsg, sgsp, api, oil_vis, ax.pr, ax.pb, ax.rsb)
+        gas_pvt, oil_pvt, gsg, wsg, sgsp, api, oil_vis, ax.pr, ax.pb, ax.rsb,
+        dict(iftmethod=iftmethod, hbcharts=hbcharts, uusmethod=uusmethod))
 
     if n_failed > 0:
         total = (len(ax.flo) * len(ax.thp) * len(ax.wfr)

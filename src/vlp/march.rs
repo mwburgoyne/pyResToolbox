@@ -10,7 +10,7 @@ use super::friction::{duns_ros_rough_fanning, rough_fanning, serghides_fanning};
 use super::holdup_bb::*;
 use super::holdup_gray::{gray_effective_roughness, gray_liquid_holdup};
 use super::holdup_wg::{wg_friction_gradient_lm, wg_void_fraction};
-use super::ift::interfacial_tension;
+use super::ift::{condensate_ift, gas_oil_ift, gas_oil_ift_am, interfacial_tension};
 use super::pvt_helpers::*;
 use super::static_column::{gas_state, static_gas_column_pressure, static_oil_column_pressure, GasSpec};
 
@@ -55,6 +55,7 @@ pub struct SegmentState {
     pub tid: f64,     // Pipe internal diameter (inches)
     pub rough: f64,   // Pipe roughness (inches)
     pub grav_mult: f64, // Elevation-gradient multiplier
+    pub options: u8,    // OPT_ bits (constants.rs)
     pub fric_mult: f64, // Friction-gradient multiplier
 }
 
@@ -175,7 +176,7 @@ fn condensate_vis(
     // Standing solution GOR at local p, T with Pb = p (mirrors Python _condensate_vis)
     if pr > 14.7 && cgr_local > 0.01 {
         let rs_sat = standing_rs(gsg, p_avg, temp_f, api);
-        oil_viscosity_full(gsg, api, temp_f, rs_sat, p_avg, p_avg, 1.0, 1.0)
+        oil_viscosity_full(gsg, api, temp_f, rs_sat, p_avg, p_avg, 1.0, 1.0, false)
     } else {
         oil_vis
     }
@@ -204,19 +205,46 @@ fn hb_yl_psi(lf1: f64) -> f64 {
         + YL_W3 * logistic(YL_K3 * (lf1 - YL_M3))
 }
 
+fn psi_term(x2: f64, a: f64, b: f64, c: f64) -> f64 {
+    a * ((-b * (-c * x2).exp()).exp() - (-b).exp())
+}
+
 fn hb_psi(x2: f64) -> f64 {
-    1.0 + PSI_A1 * ((-PSI_B1 * (-PSI_C1 * x2).exp()).exp() - (-PSI_B1).exp())
-        + PSI_A2 * ((-PSI_B2 * (-PSI_C2 * x2).exp()).exp() - (-PSI_B2).exp())
+    1.0 + (psi_term(x2, PSI_A1, PSI_B1, PSI_C1)
+        + psi_term(x2, PSI_A2, PSI_B2, PSI_C2)
+        + psi_term(x2, PSI_A3, PSI_B3, PSI_C3))
+}
+
+fn quartic(c: &[f64; 5], x: f64) -> f64 {
+    c[0] + c[1] * x + c[2] * x * x + c[3] * x.powi(3) + c[4] * x.powi(4)
+}
+
+/// The three charts under hbcharts='POLY' (nodal.py _hb_charts).
+fn hbp_cnl_log(x: f64) -> f64 {
+    quartic(&HBP_CNL, clamp(x, log10_safe(HBP_NL.0) + 3.0, log10_safe(HBP_NL.1) + 3.0))
+}
+
+fn hbp_yl_psi(x: f64) -> f64 {
+    quartic(&HBP_YL, x.min(HBP_LF1_MAX)).max(0.0)
+}
+
+fn hbp_psi(x: f64) -> f64 {
+    quartic(&HBP_PSI, clamp(x, HBP_F2.0, HBP_F2.1))
 }
 
 /// Hagedorn and Brown (1965) holdup from Figs 12, 13 and 9. Port of nodal.py
 /// _hb_chart_holdup.
-fn hb_chart_holdup(nvl: f64, nvg: f64, nd: f64, nl: f64, p_avg: f64) -> f64 {
-    let cnl = 10.0_f64.powf(hb_cnl_log(log10_safe(nl) + 3.0));
+fn hb_chart_holdup(nvl: f64, nvg: f64, nd: f64, nl: f64, p_avg: f64, options: u8) -> f64 {
+    let charts = if options & OPT_HB_POLY != 0 {
+        [hbp_cnl_log, hbp_yl_psi, hbp_psi]
+    } else {
+        [hb_cnl_log, hb_yl_psi, hb_psi]
+    };
+    let cnl = 10.0_f64.powf(charts[0](log10_safe(nl) + 3.0));
     let nvg_safe = nvg.max(1e-10);
     let f1 = nvl * p_avg.powf(0.1) * cnl / (nvg_safe.powf(F1_VG_EXP) * F1_P_ATM.powf(0.1) * nd);
     let f2 = nvg * nl.powf(F2_VISC_EXP) / nd.powf(F2_DIAM_EXP);
-    clamp(hb_psi(f2) * hb_yl_psi(log10_safe(f1) + 6.0), 0.0, 1.0)
+    clamp(charts[2](f2) * charts[1](log10_safe(f1) + 6.0), 0.0, 1.0)
 }
 
 /// Weight of the Griffith bubble gradient: smoothstep across L_B (1 -/+ band). Port of
@@ -254,7 +282,7 @@ fn hb_gradient(s: &SegmentState) -> GradParts {
     }
 
     // Modified HB (Brill & Mukherjee 1999, s4.2.1): holdup never below the no-slip holdup
-    let yl = hb_chart_holdup(nvl, nvg, nd, nl, s.p_avg).max(s.lambda_l);
+    let yl = hb_chart_holdup(nvl, nvg, nd, nl, s.p_avg, s.options).max(s.lambda_l);
 
     // Reynolds and friction (mass-flow basis)
     let mflow_pd = (s.mflow_l + s.mflow_g) * SEC_PER_DAY;
@@ -530,7 +558,7 @@ fn segment_march_gas(
     length: f64, tht: f64, bht: f64, wsg: f64,
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64, gradient: GradientFn,
-    zspec: Option<&GasSpec>, grav_mult: f64, fric_mult: f64,
+    zspec: Option<&GasSpec>, grav_mult: f64, fric_mult: f64, options: u8,
     mut recorder: Option<&mut Vec<StepRec>>,
 ) -> Result<MarchOut, String> {
     // Z and viscosity: GasPVT methods when zspec is given, else Hall-Yarborough
@@ -602,15 +630,20 @@ fn segment_march_gas(
         };
 
         let rs_est = standing_rs(gsg, p_avg, temp_f, api);
+        let sigma_og = if mflow_o > 0.0 {
+            condensate_ift(api, osg, gsg, temp_f, p_avg, rs_est, rho_g, options)
+        } else {
+            0.0
+        };
         let sigma = interfacial_tension(
-            p_avg, temp_f, api, rs_est,
+            p_avg, temp_f, sigma_og,
             mflow_o * LB_TO_KG, mflow_w * LB_TO_KG, mflow_g * LB_TO_KG,
         );
 
         let s = SegmentState {
             p_avg, mu_g, rho_g, rho_l, rho_ns, v_sg, v_sl, v_m, lambda_l,
             sigma, mu_l, diam_ft, rough_ft, area, injection, theta,
-            mflow_g, mflow_l, mflow_total, ql_loc, tid, rough, grav_mult, fric_mult,
+            mflow_g, mflow_l, mflow_total, ql_loc, tid, rough, grav_mult, fric_mult, options,
         };
 
         Ok(low_liquid_gradient(gradient, &s))
@@ -629,7 +662,7 @@ fn segment_march_oil(
     length: f64, tht: f64, bht: f64, wsg: f64,
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64, gradient: GradientFn,
-    vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
+    vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64, options: u8,
     mut recorder: Option<&mut Vec<StepRec>>,
 ) -> Result<MarchOut, String> {
     let (tc, pc) = sutton_tc_pc(gsg);
@@ -655,6 +688,7 @@ fn segment_march_oil(
         let temp_r = temp_f + 459.67;
         let (rs_local, rho_oil, oil_vis_seg) = oil_in_stream(
             p_avg, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac,
+            options & OPT_UUS_PF != 0,
         );
         let free_gas = (gor - rs_local).max(0.0);
         let qg_mmscfd = (free_gas * qo / 1e6).max(1e-9);
@@ -695,8 +729,13 @@ fn segment_march_oil(
             oil_vis_seg
         };
 
+        let sigma_og = if options & OPT_IFT_AM != 0 {
+            gas_oil_ift_am(api, temp_f, rs_local)
+        } else {
+            gas_oil_ift(api, temp_f, rho_oil, rho_g)
+        };
         let sigma = interfacial_tension(
-            p_avg, temp_f, api, rs_local,
+            p_avg, temp_f, sigma_og,
             mflow_o * LB_TO_KG, mflow_w * LB_TO_KG, mflow_g * LB_TO_KG,
         );
 
@@ -704,7 +743,7 @@ fn segment_march_oil(
             p_avg, mu_g, rho_g, rho_l, rho_ns, v_sg, v_sl, v_m, lambda_l,
             sigma, mu_l, diam_ft, rough_ft, area, injection, theta,
             mflow_g, mflow_l, mflow_total,
-            ql_loc: ql, tid, rough, grav_mult, fric_mult,
+            ql_loc: ql, tid, rough, grav_mult, fric_mult, options,
         };
 
         Ok(gradient_parts(gradient, &s))
@@ -725,12 +764,12 @@ macro_rules! gas_entry {
             length: f64, tht: f64, bht: f64, wsg: f64,
             qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
             injection: bool, pr: f64, theta: f64,
-            zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64,
+            zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64, options: u8,
         ) -> Result<MarchOut, String> {
             segment_march_gas(
                 thp, api, gsg, tid, rough, length, tht, bht, wsg,
                 qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, $gradient,
-                zspec.as_ref(), grav_mult, fric_mult, None,
+                zspec.as_ref(), grav_mult, fric_mult, options, None,
             )
         }
     };
@@ -744,12 +783,12 @@ macro_rules! oil_entry {
             length: f64, tht: f64, bht: f64, wsg: f64,
             qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
             rsb_scale: f64, injection: bool, theta: f64,
-            vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
+            vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64, options: u8,
         ) -> Result<MarchOut, String> {
             segment_march_oil(
                 thp, api, gsg, tid, rough, length, tht, bht, wsg,
                 qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
-                $gradient, vis_frac, rsb_frac, grav_mult, fric_mult, None,
+                $gradient, vis_frac, rsb_frac, grav_mult, fric_mult, options, None,
             )
         }
     };
@@ -782,13 +821,13 @@ pub fn vlp_profile_gas(
     length: f64, tht: f64, bht: f64, wsg: f64,
     qg_mmscfd: f64, cgr: f64, qw_bwpd: f64, oil_vis: f64,
     injection: bool, pr: f64, theta: f64,
-    zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64,
+    zspec: Option<GasSpec>, grav_mult: f64, fric_mult: f64, options: u8,
 ) -> Result<(f64, Vec<StepRec>, bool), String> {
     let mut rec = Vec::new();
     let (p, critical) = segment_march_gas(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qg_mmscfd, cgr, qw_bwpd, oil_vis, injection, pr, theta, gradient_for(method)?,
-        zspec.as_ref(), grav_mult, fric_mult, Some(&mut rec),
+        zspec.as_ref(), grav_mult, fric_mult, options, Some(&mut rec),
     )?;
     Ok((p, rec, critical))
 }
@@ -800,13 +839,13 @@ pub fn vlp_profile_oil(
     length: f64, tht: f64, bht: f64, wsg: f64,
     qt_stbpd: f64, gor: f64, wc: f64, pb: f64, rsb: f64, sgsp: f64,
     rsb_scale: f64, injection: bool, theta: f64,
-    vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64,
+    vis_frac: f64, rsb_frac: f64, grav_mult: f64, fric_mult: f64, options: u8,
 ) -> Result<(f64, Vec<StepRec>, bool), String> {
     let mut rec = Vec::new();
     let (p, critical) = segment_march_oil(
         thp, api, gsg, tid, rough, length, tht, bht, wsg,
         qt_stbpd, gor, wc, pb, rsb, sgsp, rsb_scale, injection, theta,
-        gradient_for(method)?, vis_frac, rsb_frac, grav_mult, fric_mult, Some(&mut rec),
+        gradient_for(method)?, vis_frac, rsb_frac, grav_mult, fric_mult, options, Some(&mut rec),
     )?;
     Ok((p, rec, critical))
 }

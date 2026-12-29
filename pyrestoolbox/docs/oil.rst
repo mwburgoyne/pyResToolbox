@@ -895,9 +895,9 @@ pyrestoolbox.oil.oil_viso
 
 .. code-block:: python
 
-    oil_viso(p, api, degf, pb, rs, metric = False) -> float
+    oil_viso(p, api, degf, pb, rs, metric = False, uusmethod='STAN') -> float
 
-Returns Oil Viscosity (cP) with Beggs-Robinson (1975) correlation at saturated pressures and Petrosky-Farshad (1995) at undersaturated pressures
+Returns Oil Viscosity (cP) with Beggs-Robinson (1975) correlation at saturated pressures and Standing (1981) at undersaturated pressures (Petrosky-Farshad (1995) as an option)
 
 .. list-table:: Inputs
    :widths: 10 15 40
@@ -924,6 +924,9 @@ Returns Oil Viscosity (cP) with Beggs-Robinson (1975) correlation at saturated p
    * - metric
      - bool
      - Use Eclipse METRIC units for inputs/outputs. Default False
+   * - uusmethod
+     - string or uus_method
+     - Viscosity above the bubble point: 'STAN' (default), Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
 
 .. list-table:: Returns
    :widths: 10 15 40
@@ -949,7 +952,7 @@ pyrestoolbox.oil.oil_harmonize
 
 .. code-block:: python
 
-    oil_harmonize(pb=0, rsb=0, degf=0, api=0, sg_sp=0, sg_g=0, uo_target=0, p_uo=0, rsmethod='VELAR', pbmethod='VALMC', metric=False) -> tuple
+    oil_harmonize(pb=0, rsb=0, degf=0, api=0, sg_sp=0, sg_g=0, uo_target=0, p_uo=0, rsmethod='VELAR', pbmethod='VALMC', metric=False, uusmethod='STAN') -> tuple
 
 Resolves consistent Pb, Rsb, rsb_frac, and vis_frac from user inputs. A fluid has one Pb-Rsb relation, and ``pbmethod`` owns it in both directions: with only Pb given, Rsb is ``pbmethod``'s inverse at Pb; with only Rsb given, Pb is ``pbmethod``'s forward value, so the two round-trip exactly. ``rsmethod`` shapes Rs(p) below Pb only. (Before 3.8.0 the Pb-only path inverted ``rsmethod`` instead, 5-14% apart from VALMC for typical oils; ``pbmethod='VELAR'`` reproduces it.) If both are specified, ``rsb_frac`` is the ratio of the given Rsb to ``pbmethod``'s Rsb at the given Pb, the scaling that lets the correlations honor both. If ``uo_target`` and ``p_uo`` are specified, computes a ``vis_frac`` scaling factor to match the target viscosity.
 
@@ -999,6 +1002,9 @@ Returns tuple of ``(pb, rsb, rsb_frac, vis_frac)`` where rsb_frac is 1.0 when on
    * - metric
      - bool
      - Use Eclipse METRIC units for inputs/outputs. Default False
+   * - uusmethod
+     - string or uus_method
+     - Viscosity above the bubble point: 'STAN' (default), Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
 
 .. list-table:: Returns (tuple)
    :widths: 10 15 40
@@ -1046,7 +1052,7 @@ pyrestoolbox.oil.make_bot_og
 
 .. code-block:: python
 
-    make_bot_og(pi, api, degf, sg_g, pmax, pb =0, rsb =0, pmin =25, nrows = 20, wt =0, ch4_sat =0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False) -> dict
+    make_bot_og(pi, api, degf, sg_g, pmax, pb =0, rsb =0, pmin =25, nrows = 20, wt =0, ch4_sat =0, comethod='EXPLT', zmethod='DAK', rsmethod='VELAR', cmethod='PMC', denomethod='SWMH', bomethod='MCAIN', pbmethod='VELAR', export=False, pvto=False, vis_frac=1.0, metric=False, uusmethod='STAN') -> dict
 
 Creates data required for Oil-Gas-Water black oil tables. Returns dictionary of results, with index:
  - bot: Pandas table of blackoil data (for PVTO == False), or Saturated properties to pmax (if PVTO == True)
@@ -1130,6 +1136,9 @@ If user species Pb or Rsb only, the corresponding property will be calculated. I
    * - pvto
      - bool
      - Boolean flag that controls whether PVTO live oil Eclipse format will be generated. If True: extends saturated pressures up to maximum pressure, generates undersaturated oil properties at each pressure step, and writes out PVTO include file if export is also True. Default is False
+   * - uusmethod
+     - string or uus_method
+     - Viscosity above the bubble point: 'STAN' (default), Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
 
 .. list-table:: Returns (dict)
    :widths: 10 15 40
@@ -1497,7 +1506,7 @@ Using an OilPVT object (uo, bo, pb, and Vogel correction handled automatically):
 
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> oil.oil_rate_radial(k=20, h=20, pr=3000, pwf=2000, r_w=0.3, r_ext=1500, oil_pvt=opvt, degf=180)
-    411.5386897307136
+    420.49733120045767
 
 Using a viscosity-tuned OilPVT object (auto-harmonization sets vis_frac from measured viscosity):
 
@@ -1505,7 +1514,7 @@ Using a viscosity-tuned OilPVT object (auto-harmonization sets vis_frac from mea
 
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500, degf=180, uo_target=1.0, p_uo=2500)
     >>> oil.oil_rate_radial(k=20, h=20, pr=3000, pwf=2000, r_w=0.3, r_ext=1500, oil_pvt=opvt, degf=180)
-    263.1989576453467
+    268.9284434885802
 
 pyrestoolbox.oil.oil_rate_linear
 ================================
@@ -1591,14 +1600,14 @@ Using an OilPVT object:
 
     >>> opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     >>> oil.oil_rate_linear(k=0.1, area=15000, pr=3000, pwf=500, length=500, oil_pvt=opvt, degf=180)
-    7.1430484805272005
+    7.298542998867421
 
 pyrestoolbox.oil.OilPVT
 =======================
 
 .. code-block:: python
 
-    OilPVT(api, sg_sp, pb, rsb=0, sg_g=0, degf=0, uo_target=0, p_uo=0, vis_frac=1.0, rsb_frac=1.0, rsmethod='VELAR', pbmethod='VALMC', bomethod='MCAIN', metric=False)
+    OilPVT(api, sg_sp, pb, rsb=0, sg_g=0, degf=0, uo_target=0, p_uo=0, vis_frac=1.0, rsb_frac=1.0, rsmethod='VELAR', pbmethod='VALMC', bomethod='MCAIN', metric=False, uusmethod='STAN')
 
 Stores oil characterization parameters and method choices. Computes ``sg_o`` from API in constructor. Can be passed directly to ``fbhp()`` and ``operating_point()`` for VLP calculations, and to ``oil_rate_radial()`` and ``oil_rate_linear()`` for IPR rate calculations.
 
@@ -1653,6 +1662,9 @@ Stores oil characterization parameters and method choices. Computes ``sg_o`` fro
    * - metric
      - bool
      - If True, constructor inputs (pb, rsb) and method inputs/outputs use Eclipse METRIC units. Defaults to False
+   * - uusmethod
+     - string or uus_method
+     - Viscosity above the bubble point: 'STAN' (default), Standing (1981), or 'PF', Petrosky and Farshad (1995), the default before 3.10.5. See `correlation_fits.rst <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
 
 .. list-table:: Methods
    :widths: 15 40
@@ -1728,7 +1740,7 @@ OilPVT.from_harmonize
 
 .. code-block:: python
 
-    OilPVT.from_harmonize(degf, api, sg_sp=0, sg_g=0, pb=0, rsb=0, uo_target=0, p_uo=0, rsmethod='VELAR', pbmethod='VALMC', bomethod='MCAIN', metric=False)
+    OilPVT.from_harmonize(degf, api, sg_sp=0, sg_g=0, pb=0, rsb=0, uo_target=0, p_uo=0, rsmethod='VELAR', pbmethod='VALMC', bomethod='MCAIN', metric=False, uusmethod='STAN')
 
 .. note::
 

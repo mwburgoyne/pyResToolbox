@@ -531,9 +531,23 @@ def oil_bo(
     return fn_dic[bomethod.name](p, pb, degf, rs, rsb, sg_sp, sg_g, sg_o)
 
 
-def oil_viso(p: float, api: float, degf: float, pb: float, rs: float, metric: bool = False) -> float:
+def undersat_visc_slope(uob, pf=False):
+    """Rise of oil viscosity with pressure above Pb (cP/psi) at bubble-point viscosity uob (cP).
+
+    Standing (1981), or with pf Petrosky-Farshad (1995) up to the 3.546 cP limit of its data
+    and Standing above it.
+    """
+    if pf and uob <= _PF_UOB_MAX:
+        x = np.log10(uob)
+        return _PF_P_COEFF * 10 ** (_PF_POLY[0] + _PF_POLY[1] * x + _PF_POLY[2] * x ** 2
+                                    + _PF_POLY[3] * x ** 3)
+    return _STAN_UO_K * (_STAN_UO_A * uob ** _STAN_UO_AEXP + _STAN_UO_B * uob ** _STAN_UO_BEXP)
+
+
+def oil_viso(p: float, api: float, degf: float, pb: float, rs: float, metric: bool = False,
+             uusmethod: str = 'STAN') -> float:
     """ Returns Oil Viscosity (cP) with Beggs-Robinson (1975) correlation at saturated pressures
-        and Petrosky-Farshad (1995) at undersaturated pressures
+        and Standing (1981) at undersaturated pressures, or Petrosky-Farshad (1995) with uusmethod='PF'
 
         p: Pressure (psia | barsa)
         api: Stock tank oil density (deg API)
@@ -541,7 +555,10 @@ def oil_viso(p: float, api: float, degf: float, pb: float, rs: float, metric: bo
         pb: Bubble point Pressure (psia | barsa)
         rs: Solution GOR (scf/stb | sm3/sm3)
         metric: If True, input in Eclipse METRIC units (barsa, degC, sm3/sm3). Defaults to False (FIELD)
+        uusmethod: Viscosity above Pb. 'STAN': Standing (1981), default. 'PF': Petrosky & Farshad (1995)
+            to a bubble-point viscosity of 3.546 cP and Standing above it, the default before 3.10.5
     """
+    uusmethod = validate_methods(["uusmethod"], [uusmethod])
     if metric:
         p = p * BAR_TO_PSI
         degf = degc_to_degf(degf)
@@ -567,26 +584,14 @@ def oil_viso(p: float, api: float, degf: float, pb: float, rs: float, metric: bo
         uor = A * uod ** B  # Eq 3.23c
         return max(uor, 0.01)  # Floor at 0.01 cP
 
-    def uo_pf(p, api, degf, pb, rs):
+    def uo_undersat(p, api, degf, pb, rs):
         uob = uo_br(pb, api, degf, pb, rs)
         if uob <= 0:
             uob = 0.01  # Safety floor
-        if uob > _PF_UOB_MAX:
-            # Beyond Petrosky-Farshad's data (uob <= 3.546 cP) its cubic collapses;
-            # use Standing (1981), which extrapolates consistently for heavy oil
-            return uob + _STAN_UO_K * (p - pb) * (_STAN_UO_A * uob ** _STAN_UO_AEXP
-                                                  + _STAN_UO_B * uob ** _STAN_UO_BEXP)
-        loguob = np.log10(uob)  # Eq 3.24b defines X in terms of log10(uob)
-        A = (
-            _PF_POLY[0]
-            + _PF_POLY[1] * loguob
-            + _PF_POLY[2] * loguob ** 2
-            + _PF_POLY[3] * loguob ** 3
-        )  # Petrosky & Farshad (1995) Eq. 6
-        uor = uob + _PF_P_COEFF * (p - pb) * 10 ** A  # Petrosky & Farshad (1995) Eq. 6
+        uor = uob + (p - pb) * undersat_visc_slope(uob, uusmethod.name == 'PF')
         return max(uor, 0.01)  # Floor at 0.01 cP
 
     if p <= pb:
         return uo_br(p, api, degf, pb, rs)
     else:
-        return uo_pf(p, api, degf, pb, rs)
+        return uo_undersat(p, api, degf, pb, rs)

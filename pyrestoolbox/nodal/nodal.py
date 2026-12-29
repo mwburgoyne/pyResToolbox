@@ -70,7 +70,7 @@ from pyrestoolbox.brine.viscosity_route import brine_viscosity as _brine_viscosi
 from pyrestoolbox._accelerator import RUST_AVAILABLE as _RUST_AVAILABLE, rust_accelerated
 from pyrestoolbox.nodal._crossings import crossings as _crossings
 from pyrestoolbox.oil._density import _cofb_mccain
-from pyrestoolbox.oil._constants import _PF_UOB_MAX
+from pyrestoolbox.oil._correlations import undersat_visc_slope
 if _RUST_AVAILABLE:
     from pyrestoolbox import _native as _rust
 
@@ -139,7 +139,16 @@ _BS_TEMP_B = -0.00305           # Temperature coefficient (slope, per degC)
 _BS_API_A = 38.085              # API coefficient (intercept)
 _BS_API_B = -0.259              # API coefficient (slope, per API)
 
-# Firoozabadi & Ramey (1988) gas-oil IFT
+# Gas-oil IFT, iftmethod='DENS': sigma = sigma_dead ((rho_o - rho_g) / rho_dead)^3.85, the
+# Macleod-Sugden density-difference law anchored on the dead-oil tension and density at the
+# same temperature. The exponent is fitted to measured methane-n-pentane, methane-n-decane
+# and CO2-n-decane tensions (docs/correlation_fits.rst).
+_IFT_DENS_EXP = 3.85
+# Condensate in gas wells: solution GOR limit for its density. Standing's Rs passes the
+# range of McCain's density correlation at high pressure, where it diverges; at this limit
+# the tension is already below the 1 dyne/cm floor.
+_IFT_RS_MAX = 3000.0
+# iftmethod='AM': Abdul-Majeed & Abu Al-Soof (2000), ratio to dead-oil IFT from Rs alone
 _FR_GOR_THRESH = 50.0           # GOR threshold (m³/m³) between low/high regimes
 _FR_LOW_A = 0.02549             # Low-GOR regime coefficient
 _FR_LOW_B = 1.0157              # Low-GOR regime exponent
@@ -221,18 +230,29 @@ _YL_M2 = 2.6813
 _YL_W3 = 1.0 - _YL_W1 - _YL_W2
 _YL_K3 = 5.4169
 _YL_M3 = 1.9159
-# Fig. 9: psi(X2) with X2 = N_gv N_L^0.38 / N_D^2.14, a sum of two Gompertz curves
+# Fig. 9: psi(X2) with X2 = N_gv N_L^0.38 / N_D^2.14, a sum of three Gompertz curves
 # shifted to psi(0) = 1: psi = 1 + sum_i A_i [exp(-B_i exp(-C_i X2)) - exp(-B_i)].
-# Fitted with the toe (X2 < 0.022) weighted 4x: max error 0.031 on the steep section at
-# X2 0.026 (where 0.001 in X2 is 0.03 in psi), mean 0.004, toe 0.011, X2 > 0.06 0.005.
-# Monotone and bounded: 1.011 at X2 0.011, 1.828 at the chart end (0.089), 1.915 as
-# X2 -> infinity.
-_PSI_A1 = 0.5942768236
-_PSI_B1 = 29.49586559
-_PSI_C1 = 132.2528994
-_PSI_A2 = 0.3257195029
-_PSI_B2 = 4.178369341
-_PSI_C2 = 29.27069552
+# Mean error 0.001 and at most 0.006 on the traced curve clear of the plotted points.
+# Monotone and bounded: 1.865 as X2 -> infinity.
+_PSI_A1 = 0.4547
+_PSI_B1 = 17.857
+_PSI_C1 = 119.53
+_PSI_A2 = 0.1316
+_PSI_B2 = 5952.756
+_PSI_C2 = 321.72
+_PSI_A3 = 0.2793
+_PSI_B3 = 7.51
+_PSI_C3 = 43.55
+# hbcharts='POLY': the quartic fits of 3.10.3 and earlier, held at their chart limits
+_HBP_CNL = (-2.69851, 0.1584095, -0.5509976, 0.5478492, -0.1219458)
+_HBP_YL = (-0.10306578, 0.617774, -0.632946, 0.29598, -0.0401)
+_HBP_PSI = (0.9116257, -4.821756, 1232.25, -22253.58, 116174.3)
+_HBP_NL = (0.002, 0.4)
+_HBP_LF1_MAX = 3.6722855         # log10(f1) + 6 at the maximum of the H_L/psi fit
+_HBP_F2 = (0.012, 0.09)
+# Options of the marches, one bit each (_method_bits); 0 is every default. Must match
+# src/vlp/constants.rs.
+_OPT_HB_POLY, _OPT_IFT_AM, _OPT_UUS_PF = 1, 2, 4
 
 # f1 exponents
 _F1_VG_EXP = 0.575              # Gas velocity number exponent
@@ -506,6 +526,16 @@ def _gas_pvt_zspec(gas_pvt):
             [float(gas_pvt.co2), float(gas_pvt.h2s), float(gas_pvt.n2),
              float(gas_pvt.h2), float(getattr(gas_pvt, 'he', 0))],
             float(gas_pvt.tc), float(gas_pvt.pc))
+
+
+def _method_bits(iftmethod, hbcharts, uusmethod, oil_pvt=None):
+    """The marches' options argument from the three method choices; uusmethod None is
+    that of oil_pvt, or 'STAN' without one."""
+    if uusmethod is None:
+        uusmethod = 'STAN' if oil_pvt is None else oil_pvt.uusmethod
+    ift, charts, uus = validate_methods(["iftmethod", "hbcharts", "uusmethod"],
+                                        [iftmethod, hbcharts, uusmethod])
+    return (_OPT_HB_POLY * charts.value + _OPT_IFT_AM * ift.value + _OPT_UUS_PF * uus.value)
 
 
 def _prepare_flow_inputs(well_type, metric, gas_pvt=None, oil_pvt=None,
@@ -1020,7 +1050,8 @@ def _velarde_saturation_pressure(sgsp, api, temp_f, pb, rsb, rs):
     return 14.7 + max(pb - 14.7, 0.1) * math.exp(x)
 
 
-def _oil_in_stream(p, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac):
+def _oil_in_stream(p, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac,
+                   options=0):
     """Solution GOR, density (lb/ft3) and viscosity (cP) of the oil in a stream of given GOR.
 
     The oil cannot hold more gas than the stream brings. Where Rs(p) would
@@ -1035,7 +1066,8 @@ def _oil_in_stream(p, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_
     osg = 141.5 / (api + 131.5)
     rho = _oil_density_mccain(rs, sgsp, osg, min(p, pb), temp_f)
     rho *= _undersaturated_compression(api, sgsp, pb, p, rsb, temp_f)
-    vis = _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac)
+    vis = _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, p, vis_frac, rsb_frac,
+                              bool(options & _OPT_UUS_PF))
     return rs, rho, vis
 
 
@@ -1064,7 +1096,8 @@ def _oil_density_mccain(rs, sgsp, sgsto, press_psia, temp_f):
     return rhobs - drhot
 
 
-def _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, press_psia, vis_frac=1.0, rsb_frac=1.0):
+def _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, press_psia, vis_frac=1.0, rsb_frac=1.0,
+                        pf=False):
     """Oil viscosity (Beggs-Robinson + undersaturated correction) (cP)."""
     rs = _velarde_rs(sgsp, api, temp_f, pb, rsb / rsb_frac, press_psia) * rsb_frac
     c = 10.0 ** (3.0324 - 0.02023 * api) * temp_f ** (-1.163)
@@ -1077,14 +1110,7 @@ def _oil_viscosity_full(sgsp, api, temp_f, rsb, pb, press_psia, vis_frac=1.0, rs
         ab = 10.715 * (rsb + 100.0) ** (-0.515)
         bb = 5.44 * (rsb + 150.0) ** (-0.338)
         mu_orb = ab * mu_od ** bb
-        if mu_orb > _PF_UOB_MAX:   # Standing (1981) beyond Petrosky-Farshad's data
-            mu_or = mu_orb + 0.001 * (press_psia - pb) * (0.024 * mu_orb ** 1.6
-                                                          + 0.038 * mu_orb ** 0.56)
-        else:
-            log_mu = _log10(mu_orb)
-            aa = (-1.0146 + 1.3322 * log_mu - 0.4876 * log_mu ** 2 -
-                  1.15036 * log_mu ** 3)
-            mu_or = mu_orb + 0.0013449 * (press_psia - pb) * 10.0 ** aa
+        mu_or = mu_orb + (press_psia - pb) * float(undersat_visc_slope(mu_orb, pf))
 
     return max(mu_or, 0.001) * vis_frac
 
@@ -1099,7 +1125,15 @@ def _dead_oil_ift(api, temp_f):
     return max(a * (_BS_API_A + _BS_API_B * api), 1.0)
 
 
-def _gas_oil_ift(api, temp_f, rs_scf_stb):
+def _gas_oil_ift(api, temp_f, rho_o, rho_g):
+    """Gas-oil IFT (dyne/cm) from the in-situ phase densities (lb/ft3)."""
+    rho_dead = _oil_density_mccain(0.0, 0.65, 141.5 / (api + 131.5), 14.7, temp_f)
+    ratio = max((rho_o - rho_g) / rho_dead, 0.0) ** _IFT_DENS_EXP
+    return max(_dead_oil_ift(api, temp_f) * ratio, 1.0)
+
+
+def _gas_oil_ift_am(api, temp_f, rs_scf_stb):
+    """Gas-oil IFT (dyne/cm) of Abdul-Majeed & Abu Al-Soof (2000)."""
     sigma_od = _dead_oil_ift(api, temp_f)
     if rs_scf_stb <= 0:
         return sigma_od
@@ -1109,6 +1143,14 @@ def _gas_oil_ift(api, temp_f, rs_scf_stb):
     else:
         ratio = _FR_HIGH_A * rs_m3m3 ** _FR_HIGH_B
     return max(sigma_od * _clamp(ratio, 0.0, 1.0), 1.0)
+
+
+def _condensate_ift(api, osg, gsg, temp_f, p, rs, rho_g, options):
+    """Gas-condensate IFT (dyne/cm); the condensate is saturated at Standing's Rs."""
+    if options & _OPT_IFT_AM:
+        return _gas_oil_ift_am(api, temp_f, rs)
+    rho_o = _oil_density_mccain(min(rs, _IFT_RS_MAX), gsg, osg, p, temp_f)
+    return _gas_oil_ift(api, temp_f, rho_o, rho_g)
 
 
 def _gas_water_ift(press_psia, temp_f):
@@ -1122,9 +1164,8 @@ def _gas_water_ift(press_psia, temp_f):
     return max(sw74 + (sw280 - sw74) * (temp_f - _JN_T_LO) / (_JN_T_HI - _JN_T_LO), 1.0)
 
 
-def _interfacial_tension(p_avg, temp_f, api, rs_scf_stb,
+def _interfacial_tension(p_avg, temp_f, sigma_og,
                          m_flow_o, m_flow_w, m_flow_g):
-    sigma_og = _gas_oil_ift(api, temp_f, rs_scf_stb)
     sigma_wg = _gas_water_ift(p_avg, temp_f)
     sigma_ow = _IFT_OW_DEFAULT
     denom = m_flow_o * m_flow_w + m_flow_o * m_flow_g + m_flow_g * m_flow_w
@@ -1291,19 +1332,39 @@ def _hb_yl_psi(lf1):
             + _YL_W3 * _logistic(_YL_K3 * (lf1 - _YL_M3)))
 
 
+def _psi_term(x2, a, b, c):
+    return a * (math.exp(-b * math.exp(-c * x2)) - math.exp(-b))
+
+
 def _hb_psi(x2):
     """Secondary correction psi from Fig. 9."""
-    return (1.0 + _PSI_A1 * (math.exp(-_PSI_B1 * math.exp(-_PSI_C1 * x2)) - math.exp(-_PSI_B1))
-            + _PSI_A2 * (math.exp(-_PSI_B2 * math.exp(-_PSI_C2 * x2)) - math.exp(-_PSI_B2)))
+    return 1.0 + (_psi_term(x2, _PSI_A1, _PSI_B1, _PSI_C1)
+                  + _psi_term(x2, _PSI_A2, _PSI_B2, _PSI_C2)
+                  + _psi_term(x2, _PSI_A3, _PSI_B3, _PSI_C3))
 
 
-def _hb_chart_holdup(nvl, nvg, nd, nl, p_avg):
+def _quartic(c, x):
+    return c[0] + c[1] * x + c[2] * x * x + c[3] * x ** 3 + c[4] * x ** 4
+
+
+def _hb_charts(options):
+    """(log10 CNL, H_L/psi, psi) as functions of log10 N_L + 3, log10 X1 + 6 and X2."""
+    if not options & _OPT_HB_POLY:
+        return _hb_cnl_log, _hb_yl_psi, _hb_psi
+    lo, hi = (_log10(v) + 3.0 for v in _HBP_NL)
+    return (lambda x: _quartic(_HBP_CNL, _clamp(x, lo, hi)),
+            lambda x: max(_quartic(_HBP_YL, min(x, _HBP_LF1_MAX)), 0.0),
+            lambda x: _quartic(_HBP_PSI, _clamp(x, *_HBP_F2)))
+
+
+def _hb_chart_holdup(nvl, nvg, nd, nl, p_avg, options=0):
     """Hagedorn and Brown (1965) holdup from Figs 12, 13 and 9 (fits above)."""
-    cnl = 10.0 ** _hb_cnl_log(_log10(nl) + 3.0)
+    cnl_log, yl_psi, psi = _hb_charts(options)
+    cnl = 10.0 ** cnl_log(_log10(nl) + 3.0)
     nvg_safe = max(nvg, 1e-10)
     f1 = nvl * p_avg ** 0.1 * cnl / (nvg_safe ** _F1_VG_EXP * _F1_P_ATM ** 0.1 * nd)
     f2 = nvg * nl ** _F2_VISC_EXP / nd ** _F2_DIAM_EXP
-    return _clamp(_hb_psi(f2) * _hb_yl_psi(_log10(f1) + 6.0), 0.0, 1.0)
+    return _clamp(psi(f2) * yl_psi(_log10(f1) + 6.0), 0.0, 1.0)
 
 
 def _hb_bubble_weight(v_sg, v_m, diam_ft):
@@ -1349,7 +1410,8 @@ def _hb_gradient_gas(s):
     # Modified HB (Brill & Mukherjee 1999, s4.2.1): holdup is never below the
     # no-slip holdup. The former mass-fraction floor x*rho_g/(rho_g+rho_l) is
     # always below lambda_l and let HB holdup fall to zero in wet-gas flow.
-    yl = max(_hb_chart_holdup(nvl, nvg, nd, nl, s['p_avg']), s['lambda_l'])
+    yl = max(_hb_chart_holdup(nvl, nvg, nd, nl, s['p_avg'], s['options']),
+             s['lambda_l'])
 
     # Reynolds and friction (mass-flow basis)
     mflow_pd = (s['mflow_l'] + s['mflow_g']) * _SEC_PER_DAY
@@ -1396,22 +1458,24 @@ def _hb_gradient_gas(s):
 def _hb_fbhp_gas(thp, api, gsg, tid, rough, length, tht, bht,
                   wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                   injection=False, pr=0.0, theta=math.pi / 2.0,
-                  zspec=None, grav_mult=1.0, fric_mult=1.0):
+                  zspec=None, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                               injection, pr, theta, _hb_gradient_gas,
-                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult)
+                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 @rust_accelerated('hb_fbhp_oil_rust')
 def _hb_fbhp_oil(thp, api, gsg, tid, rough, length, tht, bht,
                   wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                   rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
-                  vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
+                  vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                               rsb_scale, injection, theta, _hb_gradient_gas,
-                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult)
+                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 # ============================================================================
@@ -1527,22 +1591,24 @@ def _wg_gradient_gas(s):
 def _wg_fbhp_gas(thp, api, gsg, tid, rough, length, tht, bht,
                   wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                   injection=False, pr=0.0, theta=math.pi / 2.0,
-                  zspec=None, grav_mult=1.0, fric_mult=1.0):
+                  zspec=None, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                               injection, pr, theta, _wg_gradient_gas,
-                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult)
+                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 @rust_accelerated('wg_fbhp_oil_rust')
 def _wg_fbhp_oil(thp, api, gsg, tid, rough, length, tht, bht,
                   wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                   rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
-                  vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
+                  vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                               rsb_scale, injection, theta, _wg_gradient_gas,
-                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult)
+                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 # ============================================================================
@@ -1636,7 +1702,7 @@ def _record_static(recorder, length, thp, p_static):
 def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                        wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                        injection, pr, theta, gradient_fn, zspec=None,
-                       grav_mult=1.0, fric_mult=1.0, recorder=None):
+                       grav_mult=1.0, fric_mult=1.0, recorder=None, options=0):
     """Shared segment march for all gas VLP methods.
 
     gradient_fn(s) -> (gravity, friction, Ek, holdup, regime); see _gradient_parts.
@@ -1644,6 +1710,7 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
         computed PVT/flow properties for the current segment step.
     zspec: GasPVT Z/viscosity spec (_gas_pvt_zspec); None -> Hall-Yarborough
         on Sutton pseudo-criticals of gsg with Lee-Gonzalez-Eakin viscosity.
+    options: _OPT_ bits of the methods that are not the defaults (_method_bits).
     grav_mult, fric_mult: multipliers on the elevation and friction gradients
         (flowing march only; the zero-rate static column is unscaled).
     recorder: optional list; one tuple per step is appended (see _record_step).
@@ -1709,7 +1776,9 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                 if ql_loc > 0 else oil_vis_loc)
 
         rs_est = _standing_rs(gsg, p_avg, temp_f, api)
-        sigma = _interfacial_tension(p_avg, temp_f, api, rs_est,
+        sigma_og = (_condensate_ift(api, osg, gsg, temp_f, p_avg, rs_est, rho_g, options)
+                    if mflow_o > 0 else 0.0)
+        sigma = _interfacial_tension(p_avg, temp_f, sigma_og,
                                      mflow_o * _LB_TO_KG,
                                      mflow_w * _LB_TO_KG,
                                      mflow_g * _LB_TO_KG)
@@ -1729,7 +1798,7 @@ def _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
             'osg': osg, 'gsg': gsg, 'tid': tid, 'rough': rough,
             'rs_est': rs_est, 'tc': tc, 'pc': pc,
             'qg_mmscfd': qg_mmscfd, 'api': api,
-            'grav_mult': grav_mult, 'fric_mult': fric_mult,
+            'grav_mult': grav_mult, 'fric_mult': fric_mult, 'options': options,
         }
         return _low_liquid_gradient(gradient_fn, s)
 
@@ -1861,7 +1930,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                        wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                        rsb_scale, injection, theta, gradient_fn,
                        vis_frac=1.0, rsb_frac=1.0,
-                       grav_mult=1.0, fric_mult=1.0, recorder=None):
+                       grav_mult=1.0, fric_mult=1.0, recorder=None, options=0):
     """Shared segment march for all oil VLP methods.
 
     gradient_fn(s) -> (gravity, friction, Ek, holdup, regime); see _gradient_parts.
@@ -1895,7 +1964,8 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
     def grad(p_avg, temp_f):
         temp_r = temp_f + 459.67
         rs_local, rho_oil, oil_vis_seg = _oil_in_stream(
-            p_avg, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac)
+            p_avg, temp_f, gor, api, sgsp, pb, rsb, rsb_scale, vis_frac, rsb_frac,
+            options)
         free_gas = max(gor - rs_local, 0.0)
         qg_mmscfd = max(free_gas * qo / 1e6, 1e-9)
 
@@ -1929,7 +1999,9 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
         mu_l = ((qo * oil_vis_seg + qw * water_visc) / ql
                 if ql > 0 else oil_vis_seg)
 
-        sigma = _interfacial_tension(p_avg, temp_f, api, rs_local,
+        sigma_og = (_gas_oil_ift_am(api, temp_f, rs_local) if options & _OPT_IFT_AM
+                    else _gas_oil_ift(api, temp_f, rho_oil, rho_g))
+        sigma = _interfacial_tension(p_avg, temp_f, sigma_og,
                                      mflow_o * _LB_TO_KG,
                                      mflow_w * _LB_TO_KG,
                                      mflow_g * _LB_TO_KG)
@@ -1949,7 +2021,7 @@ def _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
             'osg': osg, 'gsg': gsg, 'tid': tid, 'rough': rough,
             'rs_est': rs_local, 'tc': tc, 'pc': pc,
             'qg_mmscfd': qg_mmscfd, 'api': api,
-            'grav_mult': grav_mult, 'fric_mult': fric_mult,
+            'grav_mult': grav_mult, 'fric_mult': fric_mult, 'options': options,
         }
 
         return _gradient_parts(gradient_fn, s)
@@ -1999,22 +2071,24 @@ def _gray_gradient_gas(s):
 def _gray_fbhp_gas(thp, api, gsg, tid, rough, length, tht, bht,
                     wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                     injection=False, pr=0.0, theta=math.pi / 2.0,
-                  zspec=None, grav_mult=1.0, fric_mult=1.0):
+                  zspec=None, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                               injection, pr, theta, _gray_gradient_gas,
-                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult)
+                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 @rust_accelerated('gray_fbhp_oil_rust')
 def _gray_fbhp_oil(thp, api, gsg, tid, rough, length, tht, bht,
                     wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                     rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
-                    vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
+                    vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0, options=0):
     return _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                               rsb_scale, injection, theta, _gray_gradient_gas,
-                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult)
+                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 # ============================================================================
@@ -2175,24 +2249,26 @@ def _bb_gradient_gas(s):
 def _bb_core_gas(thp, api, gsg, tid, rough, length, tht, bht,
                  wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                  injection=False, pr=0.0, theta=math.pi / 2.0,
-                 zspec=None, grav_mult=1.0, fric_mult=1.0):
+                 zspec=None, grav_mult=1.0, fric_mult=1.0, options=0):
     """Beggs & Brill core for gas wells."""
     return _segment_march_gas(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                               injection, pr, theta, _bb_gradient_gas,
-                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult)
+                              zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 @rust_accelerated('bb_fbhp_oil_rust')
 def _bb_core_oil(thp, api, gsg, tid, rough, length, tht, bht,
                  wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                  rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
-                 vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
+                 vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0, options=0):
     """Beggs & Brill core for oil wells."""
     return _segment_march_oil(thp, api, gsg, tid, rough, length, tht, bht,
                               wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                               rsb_scale, injection, theta, _bb_gradient_gas,
-                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult)
+                              vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
+                              options=options)
 
 
 # ============================================================================
@@ -2224,7 +2300,7 @@ _GRADIENT_DIC = {
 def _vlp_profile_gas(method, thp, api, gsg, tid, rough, length, tht, bht,
                      wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                      injection=False, pr=0.0, theta=math.pi / 2.0,
-                     zspec=None, grav_mult=1.0, fric_mult=1.0):
+                     zspec=None, grav_mult=1.0, fric_mult=1.0, options=0):
     """Gas march with per-step records: returns (p_end, [record, ...], critical)
     (_record_step; critical as _march_section)."""
     rec = []
@@ -2232,7 +2308,7 @@ def _vlp_profile_gas(method, thp, api, gsg, tid, rough, length, tht, bht,
                                wsg, qg_mmscfd, cgr, qw_bwpd, oil_vis,
                                injection, pr, theta, _GRADIENT_DIC[method],
                                zspec=zspec, grav_mult=grav_mult, fric_mult=fric_mult,
-                               recorder=rec)
+                               recorder=rec, options=options)
     return p_end, rec, critical
 
 
@@ -2240,7 +2316,7 @@ def _vlp_profile_gas(method, thp, api, gsg, tid, rough, length, tht, bht,
 def _vlp_profile_oil(method, thp, api, gsg, tid, rough, length, tht, bht,
                      wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                      rsb_scale=1.0, injection=False, theta=math.pi / 2.0,
-                     vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0):
+                     vis_frac=1.0, rsb_frac=1.0, grav_mult=1.0, fric_mult=1.0, options=0):
     """Oil march with per-step records: returns (p_end, [record, ...], critical)
     (_record_step; critical as _march_section)."""
     rec = []
@@ -2248,7 +2324,7 @@ def _vlp_profile_oil(method, thp, api, gsg, tid, rough, length, tht, bht,
                                wsg, qt_stbpd, gor, wc, pb, rsb, sgsp,
                                rsb_scale, injection, theta, _GRADIENT_DIC[method],
                                vis_frac, rsb_frac, grav_mult=grav_mult, fric_mult=fric_mult,
-                               recorder=rec)
+                               recorder=rec, options=options)
     return p_end, rec, critical
 
 
@@ -2323,7 +2399,9 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
          wsg: float = 1.07, injection: bool = False,
          gsg: float = 0.65, pb: float = 0, rsb: float = 0, sgsp: float = 0.65,
          metric: bool = False, return_profile: bool = False, qg_mscfd: float = 0,
-         gravity_mult: float = 1.0, friction_mult: float = 1.0):
+         gravity_mult: float = 1.0, friction_mult: float = 1.0,
+         iftmethod: str = 'DENS', hbcharts: str = 'CURVES',
+         uusmethod: Optional[str] = None):
     """ Returns flowing bottom hole pressure (psia | barsa) using specified VLP correlation.
 
         thp: Tubing head pressure (psia | barsa)
@@ -2363,6 +2441,15 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
             gradients of the flowing march, applied before the acceleration factor
             (for matching measured pressures). Default 1.0. The zero-rate static
             column is not scaled.
+        iftmethod: Gas-oil interfacial tension. 'DENS' (default): dead-oil tension times
+            ((rho_o - rho_g)/rho_dead)^3.85. 'AM': Abdul-Majeed & Abu Al-Soof (2000), a
+            function of Rs alone, the default before 3.10.5
+        hbcharts: Fits to the Hagedorn-Brown (1965) holdup charts, used by 'HB' only.
+            'CURVES' (default): sums of sigmoids fitted to the 1965 charts. 'POLY': the
+            polynomials of 3.10.3 and earlier
+        uusmethod: Oil viscosity above Pb. 'STAN': Standing (1981). 'PF': Petrosky &
+            Farshad (1995), the default before 3.10.5. Default None: that of oil_pvt when
+            given, else 'STAN'
         return_profile: If True, returns a NodalResult with per-segment-boundary arrays
             ``md`` (cumulative MD), ``tvd`` (cumulative TVD), ``p`` (pressure at each
             boundary, including THP at the top and BHP at the bottom), plus per march
@@ -2389,6 +2476,7 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
     _validate_rates(qg_mmscfd=f.qg_mmscfd, qt_stbpd=f.qt_stbpd, qw_bwpd=f.qw_bwpd)
     vlpmethod = validate_methods(["vlpmethod"], [vlpmethod])
     _validate_multipliers(gravity_mult, friction_mult)
+    options = _method_bits(iftmethod, hbcharts, uusmethod, oil_pvt)
 
     if well_type == 'gas' and f.qg_mmscfd < 0.001 and (f.qw_bwpd > 0 or f.cgr > 0):
         warnings.warn(
@@ -2402,7 +2490,7 @@ def fbhp(thp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
         common = dict(thp=thp_in, api=f.api, gsg=f.gsg, tid=tid, rough=rough,
                       length=length, tht=tht_seg, bht=bht_seg, wsg=wsg,
                       injection=injection, theta=theta,
-                      grav_mult=gravity_mult, fric_mult=friction_mult)
+                      grav_mult=gravity_mult, fric_mult=friction_mult, options=options)
         if well_type == 'gas':
             kw = dict(common, qg_mmscfd=f.qg_mmscfd, cgr=f.cgr, qw_bwpd=f.qw_bwpd,
                       oil_vis=oil_vis, pr=f.pr, zspec=f.zspec)
@@ -2479,7 +2567,9 @@ def fthp(bhp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
          metric: bool = False, thp_min: Optional[float] = None,
          thp_max: Optional[float] = None, tol: float = 1e-3,
          qg_mscfd: float = 0,
-         gravity_mult: float = 1.0, friction_mult: float = 1.0) -> float:
+         gravity_mult: float = 1.0, friction_mult: float = 1.0,
+         iftmethod: str = 'DENS', hbcharts: str = 'CURVES',
+         uusmethod: Optional[str] = None) -> float:
     """ Solves for tubing head pressure (psia | barsa) that produces the specified BHP
         under the given VLP correlation. Inverse of fbhp.
 
@@ -2534,7 +2624,8 @@ def fthp(bhp: float, completion: 'Completion', vlpmethod: str = 'WG', well_type:
                     wsg=wsg, injection=injection,
                     gsg=f.gsg, pb=f.pb, rsb=f.rsb, sgsp=f.sgsp,
                     metric=False,
-                    gravity_mult=gravity_mult, friction_mult=friction_mult)
+                    gravity_mult=gravity_mult, friction_mult=friction_mult, iftmethod=iftmethod,
+                    hbcharts=hbcharts, uusmethod=uusmethod)
 
     def _err(_args, thp_trial):
         try:
@@ -2580,7 +2671,9 @@ def outflow_curve(thp: float, completion: 'Completion', vlpmethod: str = 'WG',
                   wsg: float = 1.07, injection: bool = False,
                   gsg: float = 0.65, pb: float = 0, rsb: float = 0, sgsp: float = 0.65,
                   metric: bool = False, n_rates: Optional[int] = None,
-                  gravity_mult: float = 1.0, friction_mult: float = 1.0) -> 'NodalResult':
+                  gravity_mult: float = 1.0, friction_mult: float = 1.0,
+                  iftmethod: str = 'DENS', hbcharts: str = 'CURVES',
+                  uusmethod: Optional[str] = None) -> 'NodalResult':
     """ Returns VLP outflow curve as a dictionary.
 
         thp: Tubing head pressure (psia | barsa)
@@ -2594,6 +2687,7 @@ def outflow_curve(thp: float, completion: 'Completion', vlpmethod: str = 'WG',
         max_rate: Maximum rate for auto-generation
         gravity_mult, friction_mult: Multipliers on the elevation and friction gradients,
             passed to fbhp. Default 1.0
+        iftmethod, hbcharts, uusmethod: Method choices, passed to fbhp
         Other parameters: Same as fbhp()
         metric: If True, inputs/outputs in Eclipse METRIC units. Default False.
 
@@ -2634,14 +2728,16 @@ def outflow_curve(thp: float, completion: 'Completion', vlpmethod: str = 'WG',
                         well_type='gas', qg_mscfd=rate_mscfd, cgr=f.cgr,
                         qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api, pr=f.pr,
                         wsg=wsg, injection=injection, gsg=f.gsg, gas_pvt=gas_pvt,
-                        gravity_mult=gravity_mult, friction_mult=friction_mult)
+                        gravity_mult=gravity_mult, friction_mult=friction_mult, iftmethod=iftmethod,
+                        hbcharts=hbcharts, uusmethod=uusmethod)
         # Convert rate to STB/d for internal fbhp call
         rate_stbpd = rate * SM3_TO_STB if metric else rate
         return fbhp(thp=f.thp, completion=completion, vlpmethod=vlpmethod,
                     well_type='oil', qt_stbpd=rate_stbpd, gor=f.gor, wc=wc,
                     wsg=wsg, injection=injection, gsg=f.gsg,
                     pb=f.pb, rsb=f.rsb, sgsp=f.sgsp, api=f.api, oil_pvt=oil_pvt,
-                    gravity_mult=gravity_mult, friction_mult=friction_mult)
+                    gravity_mult=gravity_mult, friction_mult=friction_mult, iftmethod=iftmethod,
+                    hbcharts=hbcharts, uusmethod=uusmethod)
 
     with _collect_critical() as sink:
         # fbhp returns psia (called without metric=True)
@@ -2805,7 +2901,9 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
                     n_points: int = 25,
                     metric: bool = False,
                     gravity_mult: float = 1.0, friction_mult: float = 1.0,
-                    water_ipr: str = 'wiggins') -> 'NodalResult':
+                    water_ipr: str = 'wiggins',
+                    iftmethod: str = 'DENS', hbcharts: str = 'CURVES',
+                    uusmethod: Optional[str] = None) -> 'NodalResult':
     """ Returns operating point as dict with 'rate', 'bhp', 'vlp', 'ipr', 'converged'.
 
         Finds intersection of VLP outflow curve and IPR inflow curve via bisection.
@@ -2831,6 +2929,8 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
             Pb (see ipr_curve), and the VLP at each trial point uses the inflow's water
             cut there, so the returned 'vlp' curve follows the inflow's water cut rate
             by rate. water_ipr='fixed' holds wc at every pwf (fixed-wc VLP and IPR)
+        iftmethod, hbcharts, uusmethod: Method choices, passed to fbhp. The inflow takes
+            its oil viscosity method from oil_pvt
         Other parameters: Same as fbhp() and ipr_curve()
         metric: If True, inputs/outputs in Eclipse METRIC units. Default False.
 
@@ -2870,7 +2970,9 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
     # VLP BHP at a rate (Mscf/d for gas, STB/d for oil; IPR and VLP share units)
     _vlp_bhp = _lift_bhp(f, completion, vlpmethod, well_type, gas_pvt, oil_pvt, pr, wc,
                          oil_vis=oil_vis, wsg=wsg, injection=injection,
-                         gravity_mult=gravity_mult, friction_mult=friction_mult)
+                         gravity_mult=gravity_mult, friction_mult=friction_mult,
+                         iftmethod=iftmethod,
+                         hbcharts=hbcharts, uusmethod=uusmethod)
 
     if injection:
         out = _injector_operating_point(reservoir, well_type, _vlp_bhp, n_points,
@@ -2964,7 +3066,8 @@ def operating_point(thp: float, completion: 'Completion', reservoir: 'Reservoir'
                             cgr=f.cgr, qw_bwpd=f.qw_bwpd, oil_vis=oil_vis, api=f.api,
                             pr=pr, wsg=wsg, gsg=f.gsg,
                             gas_pvt=gas_pvt, gravity_mult=gravity_mult,
-                            friction_mult=friction_mult)
+                            friction_mult=friction_mult, iftmethod=iftmethod,
+                            hbcharts=hbcharts, uusmethod=uusmethod)
 
     out = {'rate': op_rate, 'bhp': op_bhp, 'vlp': vlp, 'ipr': ipr,
            'converged': converged, 'stable': op_stable, 'crossings': cross_out}

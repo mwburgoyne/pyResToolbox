@@ -150,6 +150,8 @@ Module List
      - Recommend Z-factor, critical property, oil PVT, and VLP methods based on fluid composition and well configuration
    * - `sensitivity <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/sensitivity.rst>`_
      - Parameter sweeps and tornado chart sensitivity analysis
+   * - `correlation fits <https://github.com/mwburgoyne/pyResToolbox/blob/main/pyrestoolbox/docs/correlation_fits.rst>`_
+     - Where the library's own fits come from: data, errors, alternatives, and the options that bring back earlier methods
 
 
 Getting Started
