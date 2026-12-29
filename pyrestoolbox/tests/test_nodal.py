@@ -1203,13 +1203,13 @@ def test_operating_point_converges_across_vlp_step():
 def test_hb_chart_fits_held_at_chart_limits():
     """The Hagedorn-Brown CNL fit fell past N_L 0.4 where the chart is flat; holding the
     chart inputs at their limits moves this 15 API case from 3118.5 to 3175.2 psia
-    (3174.2 with Churchill transition friction; 3214.9 with the holdup charts refitted to
+    (3174.2 with Churchill transition friction; 3218.5 with the holdup charts refitted to
     the 1965 paper, December 2026)."""
     from pyrestoolbox import nodal
     c = nodal.Completion(tid=2.992, length=8000, tht=100, bht=200)
     bhp = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil', qt_stbpd=1000,
                      gor=100, wc=0, pb=3000, rsb=100, api=15)
-    assert abs(bhp - 3214.88) < 0.5
+    assert abs(bhp - 3218.46) < 0.5
 
 
 # Hagedorn and Brown (1965) chart readings (Figs 12, 13, 9), from a digitisation of the
@@ -1232,30 +1232,25 @@ def test_hb_chart_fits_match_paper():
     for nl, cnl in _HB_FIG12:
         assert abs(nd._hb_cnl_log(math.log10(nl) + 3.0) - math.log10(cnl)) < 0.007
     for x1, hl in _HB_FIG13:
-        assert abs(nd._hb_yl_psi(math.log10(x1) + 6.0) - hl) < 0.01
+        assert abs(nd._hb_yl_psi(math.log10(x1) + 6.0) - hl) < 0.007
     for x2, psi in _HB_FIG9:
         assert abs(nd._hb_psi(x2) - psi) < 0.012
 
 
 def test_hb_chart_fits_smooth_beyond_chart_ends():
-    """No clamps: each chart function is monotone and continuous in value and slope at
-    its chart ends; past them CNL moves at most 0.01 log10, H_L/psi saturates at 1 above
-    and decays to 0 below, and psi rises from exactly 1 at X2 = 0 to at most 1.915."""
+    """No clamps or joins: each chart function rises everywhere and levels off by itself,
+    CNL between 0.00172 and 0.0120, H_L/psi from 0 to 1, and psi from exactly 1 at X2 = 0
+    to at most 1.915. Far-out arguments do not overflow."""
     import numpy as np
     from pyrestoolbox.nodal import nodal as nd
-    h = 1e-7
-    for fn, x_ends in ((nd._hb_cnl_log, (nd._CNL_X_LO, nd._CNL_X_HI)),
-                       (nd._hb_yl_psi, (nd._HB_LF1_MIN, nd._HB_LF1_MAX))):
-        for xe in x_ends:
-            assert abs(fn(xe - h) - fn(xe + h)) < 1e-6
-            s_in = (fn(xe + 2 * h) - fn(xe + h)) / h
-            s_out = (fn(xe - h) - fn(xe - 2 * h)) / h
-            assert abs(s_in - s_out) < 1e-4 * max(1.0, abs(s_in))
-    cnl = [nd._hb_cnl_log(x) for x in np.linspace(-3.0, 6.0, 2000)]
-    assert np.all(np.diff(cnl) >= 0)   # saturates to a float plateau far out
-    assert nd._CNL_Y_LO - 0.01 - 1e-12 <= cnl[0] and cnl[-1] <= nd._CNL_Y_HI + 0.01 + 1e-12
+    cnl = [nd._hb_cnl_log(x) for x in np.linspace(-6.0, 9.0, 3000)]
+    assert np.all(np.diff(cnl) >= -1e-15)
+    assert abs(10 ** cnl[0] - 0.001722) < 1e-6 and abs(10 ** cnl[-1] - 0.012034) < 1e-6
+    for x, low, high in ((-1e4, nd._CNL_A0, 0.0), (1e4, nd._CNL_A0 + nd._CNL_A1 + nd._CNL_A2, 1.0)):
+        assert abs(nd._hb_cnl_log(x) - low) < 1e-12 and abs(nd._hb_yl_psi(x) - high) < 1e-12
+    assert min(nd._YL_W1, nd._YL_W2, nd._YL_W3) > 0.0
     yl = [nd._hb_yl_psi(x) for x in np.linspace(-4.0, 8.0, 2000)]
-    assert np.all(np.diff(yl) >= 0) and 0.0 <= yl[0] < 1e-4 and 0.9999 < yl[-1] <= 1.0
+    assert np.all(np.diff(yl) >= -1e-15) and 0.0 <= yl[0] < 1e-4 and 0.9999 < yl[-1] <= 1.0
     psi = [nd._hb_psi(x) for x in np.linspace(0.0, 2.0, 4001)]
     assert np.all(np.diff(psi) >= 0) and abs(psi[0] - 1.0) < 1e-15 and psi[-1] < 1.916
 
@@ -1422,7 +1417,7 @@ def test_fbhp_smooth_where_a_step_crosses_into_bubble_flow():
     kw = dict(vlpmethod='HB', well_type='oil', api=35, gsg=0.75, sgsp=0.75, gor=570, wc=0.5,
               pb=1856, rsb=405)
     low, mid, high = (fbhp(100, c, qt_stbpd=q, **kw) for q in (263.35937, 263.70947579, 264.05954))
-    assert abs(mid - 1191.305) < 0.05
+    assert abs(mid - 1188.662) < 0.05
     assert abs(mid - (low + high) / 2) < 0.05
 
 
@@ -1659,7 +1654,7 @@ def test_producer_critical_flow_warns_once():
         b200 = fbhp(thp=200, completion=comp, qg_mscfd=10000, **kw)
     crit = [x for x in w if 'critical' in str(x.message)]
     assert len(crit) == 1
-    assert abs(b50 - 1896.5851) < 1e-3 and abs(b200 - 1904.0747) < 1e-3
+    assert abs(b50 - 1897.0547) < 1e-3 and abs(b200 - 1904.4774) < 1e-3
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
         outflow_curve(thp=100, completion=comp, rates=[2000, 8000, 15000, 25000], **kw)

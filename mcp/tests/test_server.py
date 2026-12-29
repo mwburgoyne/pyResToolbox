@@ -114,7 +114,7 @@ def test_call_builds_completion_and_matches_doc_example():
     r = srv.call('nodal.fbhp', {'thp': 500, 'completion': _COMPLETION, 'vlpmethod': 'HB',
                                 'well_type': 'gas', 'qg_mscfd': 5000, 'gsg': 0.65,
                                 'cgr': 10, 'qw_bwpd': 10, 'api': 45, 'oil_vis': 1.0})
-    assert abs(r['result'] - 961.4246787783251) / 961.4246787783251 < RTOL
+    assert abs(r['result'] - 962.6994996743709) / 962.6994996743709 < RTOL
 
 
 def test_call_builds_segments_reservoir_and_gas_pvt():
@@ -123,7 +123,7 @@ def test_call_builds_segments_reservoir_and_gas_pvt():
     r = srv.call('nodal.fbhp', {'thp': 500, 'completion': segs, 'vlpmethod': 'HB', 'well_type': 'gas',
                                 'qg_mscfd': 5000, 'gsg': 0.65, 'cgr': 10, 'qw_bwpd': 10,
                                 'api': 45, 'oil_vis': 1.0})
-    assert abs(r['result'] - 913.9640969339213) < 0.01
+    assert abs(r['result'] - 914.6587939005657) < 0.01
     op = srv.call('nodal.operating_point', {'thp': 500, 'completion': _COMPLETION,
                                             'reservoir': _RESERVOIR, 'vlpmethod': 'HB',
                                             'well_type': 'gas', 'gsg': 0.65})['result']

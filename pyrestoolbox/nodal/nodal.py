@@ -190,17 +190,16 @@ _DG_VISC = 0.15726              # Viscosity number coefficient
 # Hagedorn and Brown (1965) holdup charts: custom fits by the author (M. Burgoyne, December
 # 2026), not taken from any published fit, to a digitisation of the paper's
 # Figs 12, 13 and 9 (300 dpi scan, 450-700 points per curve, reading uncertainty about
-# +-0.007 log10 CNL, +-0.005-0.01 H_L/psi, +-0.005 psi). Polynomials in ascending powers.
-# Every chart function is continuous in value and slope everywhere (no clamps), so
-# Newton-type solvers built on the gradient see no kinks: past a chart end a fit
-# continues as y_e + s_e T (1 - exp(-(x - x_e)/T)), matching the end value y_e and slope
-# s_e and saturating at y_e + s_e T (_hb_saturate).
+# +-0.007 log10 CNL, +-0.005-0.01 H_L/psi, +-0.005 psi).
+# Every fit is a sum of sigmoids, which rises everywhere and levels off by itself past the
+# chart ends: no clamps or joins, so Newton-type solvers built on the gradient see no kinks.
 # Fig. 12: log10 CNL is a Gompertz curve, slow to level off at the top, plus a reversed one,
 # which levels off sharply: with x = log10 N_L + 3,
 # A0 + A1 exp(-exp(-K1 (x - M1))) + A2 [1 - exp(-exp(K2 (x - M2)))]
 # on the chart's N_L 0.00192-0.478 (max error 0.0064, mean 0.0011 log10; the columns at
 # the chart's five plotted circles, where the trace follows the circle, are left out).
-# It rises everywhere; past each end it moves at most _CNL_END_DLOG further.
+# Far below the chart CNL goes to 0.00172 (0.00194 at the chart start), far above it to
+# 0.0120 (0.0114 at the chart end).
 _CNL_A0 = -2.7639
 _CNL_A1 = 0.2076
 _CNL_K1 = 3.8502
@@ -208,26 +207,20 @@ _CNL_M1 = 1.8498
 _CNL_A2 = 0.6367
 _CNL_K2 = 1.5645
 _CNL_M2 = 1.8471
-_CNL_X_LO = 0.2833012287035497     # log10(0.00192) + 3
-_CNL_X_HI = 2.6794278966121188      # log10(0.478) + 3
-_CNL_Y_LO = -2.711087259025116      # fit value and slope at the chart ends
-_CNL_S_LO = 0.07909985
-_CNL_Y_HI = -1.9440420566104273
-_CNL_S_HI = 0.12409594
-_CNL_END_DLOG = 0.01             # reading accuracy of Fig. 12
-# Fig. 13: H_L/psi = poly(log10 X1 + 6) on the chart's X1 2.45e-6 to 4.82e-3 (max error
-# 0.0083, mean 0.0025), with its slope at the chart start constrained to the chart's own
-# initial slope, 0.131 per decade (least squares over the first 0.3 decade). Above the
-# chart it saturates at 1 (the paper: the holdup factor goes to one as the gas rate goes
-# to zero); below it decays as y_e exp(s_e (x - x_e)/y_e) towards zero (the factor goes
-# to zero with the liquid rate).
-_YL_C = (0.01305349555, 0.09846105936, -0.1002174982, 0.4782906094, -0.5900103688, 0.3159554989, -0.07506923581, 0.006514646455)
-_HB_LF1_MIN = 0.388900          # log10(2.4485e-6) + 6, chart start
-_HB_LF1_MAX = 3.682778          # log10(4.817e-3) + 6, chart end
-_YL_Y_LO = 0.05338367878834393      # fit value and slope at the chart ends
-_YL_S_LO = 0.1309999999939582
-_YL_Y_HI = 0.9852006967230363
-_YL_S_HI = 0.18077592281182198
+_HB_EXP_MAX = 700.0             # keeps exp() finite; the sigmoid is flat long before
+# Fig. 13: H_L/psi is a weighted sum of three logistic curves in x = log10 X1 + 6,
+# sum_i W_i / (1 + exp(-K_i (x - M_i))), on the chart's X1 2.45e-6 to 4.82e-3 (max error
+# 0.0052, mean 0.0014). The weights are positive and sum to 1, so it goes to 0 with the
+# liquid rate and to 1 as the gas rate goes to zero, the paper's own limits.
+_YL_W1 = 0.2139
+_YL_K1 = 3.0118
+_YL_M1 = 0.7522
+_YL_W2 = 0.6696
+_YL_K2 = 3.4328
+_YL_M2 = 2.6813
+_YL_W3 = 1.0 - _YL_W1 - _YL_W2
+_YL_K3 = 5.4169
+_YL_M3 = 1.9159
 # Fig. 9: psi(X2) with X2 = N_gv N_L^0.38 / N_D^2.14, a sum of two Gompertz curves
 # shifted to psi(0) = 1: psi = 1 + sum_i A_i [exp(-B_i exp(-C_i X2)) - exp(-B_i)].
 # Fitted with the toe (X2 < 0.022) weighted 4x: max error 0.031 on the steep section at
@@ -1276,38 +1269,26 @@ def _static_oil_column_pressure(thp, length, tht, bht, wc, wsg,
 #  1. HAGEDORN-BROWN VLP
 # ============================================================================
 
-def _hb_poly(c, x):
-    """Evaluate the ascending-power polynomial c at x (Horner)."""
-    acc = 0.0
-    for coef in reversed(c):
-        acc = acc * x + coef
-    return acc
-
-
-def _hb_saturate(y_e, s_e, dx, span):
-    """C1 continuation past a chart end at distance dx (signed outward): matches the end
-    value y_e and slope s_e and moves at most span further (span > 0)."""
-    t = span / abs(s_e)
-    return y_e + math.copysign(span, s_e * dx) * (1.0 - math.exp(-abs(dx) / t))
+def _logistic(z):
+    """1 / (1 + exp(-z)), without overflow."""
+    if z < 0.0:
+        e = math.exp(z)
+        return e / (1.0 + e)
+    return 1.0 / (1.0 + math.exp(-z))
 
 
 def _hb_cnl_log(x1):
     """log10 CNL from Fig. 12 (x1 = log10 N_L + 3)."""
-    if x1 < _CNL_X_LO:
-        return _hb_saturate(_CNL_Y_LO, _CNL_S_LO, x1 - _CNL_X_LO, _CNL_END_DLOG)
-    if x1 > _CNL_X_HI:
-        return _hb_saturate(_CNL_Y_HI, _CNL_S_HI, x1 - _CNL_X_HI, _CNL_END_DLOG)
-    return (_CNL_A0 + _CNL_A1 * math.exp(-math.exp(-_CNL_K1 * (x1 - _CNL_M1)))
-            + _CNL_A2 * (1.0 - math.exp(-math.exp(_CNL_K2 * (x1 - _CNL_M2)))))
+    lower = math.exp(-math.exp(min(-_CNL_K1 * (x1 - _CNL_M1), _HB_EXP_MAX)))
+    upper = 1.0 - math.exp(-math.exp(min(_CNL_K2 * (x1 - _CNL_M2), _HB_EXP_MAX)))
+    return _CNL_A0 + _CNL_A1 * lower + _CNL_A2 * upper
 
 
 def _hb_yl_psi(lf1):
     """H_L/psi from Fig. 13 (lf1 = log10 X1 + 6)."""
-    if lf1 < _HB_LF1_MIN:
-        return _YL_Y_LO * math.exp(_YL_S_LO * (lf1 - _HB_LF1_MIN) / _YL_Y_LO)
-    if lf1 > _HB_LF1_MAX:
-        return _hb_saturate(_YL_Y_HI, _YL_S_HI, lf1 - _HB_LF1_MAX, 1.0 - _YL_Y_HI)
-    return _hb_poly(_YL_C, lf1)
+    return (_YL_W1 * _logistic(_YL_K1 * (lf1 - _YL_M1))
+            + _YL_W2 * _logistic(_YL_K2 * (lf1 - _YL_M2))
+            + _YL_W3 * _logistic(_YL_K3 * (lf1 - _YL_M3)))
 
 
 def _hb_psi(x2):

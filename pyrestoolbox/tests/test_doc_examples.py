@@ -1014,7 +1014,7 @@ def test_doc_nodal_fbhp_gas():
     c = nodal.Completion(tid=2.441, length=10000, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c, vlpmethod='HB', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 961.4246787783251) / 961.4246787783251 < RTOL
+    assert abs(result - 962.6994996743709) / 962.6994996743709 < RTOL
 
 def test_doc_nodal_fbhp_gas_wg():
     """nodal.rst: fbhp gas well WG"""
@@ -1043,7 +1043,7 @@ def test_doc_nodal_fbhp_oil():
     result = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil',
                         qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65,
                         pb=2500, rsb=500, sgsp=0.65, api=35)
-    assert abs(result - 1967.7704997036794) / 1967.7704997036794 < RTOL
+    assert abs(result - 1969.62281390318) / 1969.62281390318 < RTOL
 
 def test_doc_nodal_fbhp_oil_pvt():
     """nodal.rst: fbhp oil well with OilPVT"""
@@ -1051,7 +1051,7 @@ def test_doc_nodal_fbhp_oil_pvt():
     opvt = oil.OilPVT(api=35, sg_sp=0.65, pb=2500, rsb=500)
     result = nodal.fbhp(thp=200, completion=c, vlpmethod='HB', well_type='oil',
                         oil_pvt=opvt, qt_stbpd=2000, gor=800, wc=0.3, gsg=0.65)
-    assert abs(result - 1968.7951198171427) / 1968.7951198171427 < RTOL
+    assert abs(result - 1970.6465564249459) / 1970.6465564249459 < RTOL
 
 def test_doc_nodal_outflow_curve():
     """nodal.rst: outflow_curve gas"""
@@ -1118,8 +1118,8 @@ def test_doc_nodal_operating_point_oil():
     result = nodal.operating_point(thp=200, completion=c, reservoir=r,
                                     vlpmethod='HB', well_type='oil',
                                     oil_pvt=opvt, gor=800, wc=0.3, gsg=0.65)
-    assert abs(round(result['rate'], 1) - 2266.3) < 1.0
-    assert abs(round(result['bhp'], 1) - 2059.2) < 1.0
+    assert abs(round(result['rate'], 1) - 2267.2) < 1.0
+    assert abs(round(result['bhp'], 1) - 2058.8) < 1.0
 
 def test_doc_nodal_operating_point_injectors():
     """nodal.rst: operating_point gas injector and water injector"""
@@ -1200,7 +1200,7 @@ def test_doc_nodal_fbhp_deviated():
     c_dev = nodal.Completion(segments=segs, tht=100, bht=200)
     result = nodal.fbhp(thp=500, completion=c_dev, vlpmethod='HB', well_type='gas',
                         qg_mscfd=5000, gsg=0.65, cgr=10, qw_bwpd=10, api=45, oil_vis=1.0)
-    assert abs(result - 913.9640969339213) < 0.01
+    assert abs(result - 914.6587939005657) < 0.01
 
 
 # =============================================================================

@@ -47,7 +47,7 @@ pub const DG_VISC: f64 = 0.15726; // Viscosity number coefficient
 
 // Hagedorn and Brown (1965) holdup charts: custom fits by the author (M. Burgoyne,
 // December 2026), not taken from any published fit, to a digitisation of the paper's
-// Figs 12, 13 and 9; C1 continuations past the chart ends. Mirrors nodal.py (see the
+// Figs 12, 13 and 9; sums of sigmoids that level off past the chart ends. Mirrors nodal.py (see the
 // comments there for ranges, errors and end handling).
 pub const CNL_A0: f64 = -2.7639;
 pub const CNL_A1: f64 = 0.2076;
@@ -56,20 +56,15 @@ pub const CNL_M1: f64 = 1.8498;
 pub const CNL_A2: f64 = 0.6367;
 pub const CNL_K2: f64 = 1.5645;
 pub const CNL_M2: f64 = 1.8471;
-pub const YL_C: [f64; 8] = [0.01305349555, 0.09846105936, -0.1002174982, 0.4782906094, -0.5900103688, 0.3159554989, -0.07506923581, 0.006514646455];
-pub const CNL_X_LO: f64 = 0.2833012287035497;
-pub const CNL_X_HI: f64 = 2.6794278966121188;
-pub const CNL_Y_LO: f64 = -2.711087259025116;
-pub const CNL_S_LO: f64 = 0.07909985;
-pub const CNL_Y_HI: f64 = -1.9440420566104273;
-pub const CNL_S_HI: f64 = 0.12409594;
-pub const CNL_END_DLOG: f64 = 0.01;
-pub const HB_LF1_MIN: f64 = 0.388900;
-pub const HB_LF1_MAX: f64 = 3.682778;
-pub const YL_Y_LO: f64 = 0.05338367878834393;
-pub const YL_S_LO: f64 = 0.1309999999939582;
-pub const YL_Y_HI: f64 = 0.9852006967230363;
-pub const YL_S_HI: f64 = 0.18077592281182198;
+pub const YL_W1: f64 = 0.2139;
+pub const YL_K1: f64 = 3.0118;
+pub const YL_M1: f64 = 0.7522;
+pub const YL_W2: f64 = 0.6696;
+pub const YL_K2: f64 = 3.4328;
+pub const YL_M2: f64 = 2.6813;
+pub const YL_W3: f64 = 1.0 - YL_W1 - YL_W2;
+pub const YL_K3: f64 = 5.4169;
+pub const YL_M3: f64 = 1.9159;
 pub const PSI_A1: f64 = 0.5942768236;
 pub const PSI_B1: f64 = 29.49586559;
 pub const PSI_C1: f64 = 132.2528994;

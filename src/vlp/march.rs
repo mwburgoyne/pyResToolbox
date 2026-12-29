@@ -185,38 +185,23 @@ fn condensate_vis(
 //  Gradient callbacks (psi/ft), one per VLP method
 // ============================================================================
 
-/// Hagedorn-Brown gradient: polynomial holdup, Orkiszewski bubble flow,
-/// Serghides friction. Port of nodal.py _hb_gradient_gas.
-fn hb_poly(c: &[f64], x: f64) -> f64 {
-    c.iter().rev().fold(0.0, |acc, &k| acc * x + k)
+/// 1 / (1 + exp(-z)). exp overflows to infinity in Rust, which gives the limit 0.
+fn logistic(z: f64) -> f64 {
+    1.0 / (1.0 + (-z).exp())
 }
 
-/// C1 continuation past a chart end at signed outward distance dx. Port of nodal.py
-/// _hb_saturate.
-fn hb_saturate(y_e: f64, s_e: f64, dx: f64, span: f64) -> f64 {
-    let t = span / s_e.abs();
-    y_e + span.copysign(s_e * dx) * (1.0 - (-dx.abs() / t).exp())
-}
-
+/// log10 CNL from Fig. 12 (x1 = log10 N_L + 3). Port of nodal.py _hb_cnl_log.
 fn hb_cnl_log(x1: f64) -> f64 {
-    if x1 < CNL_X_LO {
-        hb_saturate(CNL_Y_LO, CNL_S_LO, x1 - CNL_X_LO, CNL_END_DLOG)
-    } else if x1 > CNL_X_HI {
-        hb_saturate(CNL_Y_HI, CNL_S_HI, x1 - CNL_X_HI, CNL_END_DLOG)
-    } else {
-        CNL_A0 + CNL_A1 * (-(-CNL_K1 * (x1 - CNL_M1)).exp()).exp()
-            + CNL_A2 * (1.0 - (-(CNL_K2 * (x1 - CNL_M2)).exp()).exp())
-    }
+    let lower = (-(-CNL_K1 * (x1 - CNL_M1)).exp()).exp();
+    let upper = 1.0 - (-(CNL_K2 * (x1 - CNL_M2)).exp()).exp();
+    CNL_A0 + CNL_A1 * lower + CNL_A2 * upper
 }
 
+/// H_L/psi from Fig. 13 (lf1 = log10 X1 + 6). Port of nodal.py _hb_yl_psi.
 fn hb_yl_psi(lf1: f64) -> f64 {
-    if lf1 < HB_LF1_MIN {
-        YL_Y_LO * (YL_S_LO * (lf1 - HB_LF1_MIN) / YL_Y_LO).exp()
-    } else if lf1 > HB_LF1_MAX {
-        hb_saturate(YL_Y_HI, YL_S_HI, lf1 - HB_LF1_MAX, 1.0 - YL_Y_HI)
-    } else {
-        hb_poly(&YL_C, lf1)
-    }
+    YL_W1 * logistic(YL_K1 * (lf1 - YL_M1))
+        + YL_W2 * logistic(YL_K2 * (lf1 - YL_M2))
+        + YL_W3 * logistic(YL_K3 * (lf1 - YL_M3))
 }
 
 fn hb_psi(x2: f64) -> f64 {
